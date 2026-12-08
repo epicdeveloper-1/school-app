@@ -89,7 +89,7 @@ function hoursToDisplay(hours: number | undefined): string {
 function HoursDurationField({
   value,
   onChange,
-  placeholder = "2h",
+  placeholder = "—",
   allowEmpty = true,
   fallback,
   "aria-label": ariaLabel = "Hours",
@@ -1000,7 +1000,7 @@ export function StudyPlannerPanel() {
                             <label className={labelClass}>Hours</label>
                             <HoursDurationField
                               value={r.hours}
-                              placeholder="2h"
+                              placeholder="—"
                               aria-label={`Hours for ${r.title || "resource"}`}
                               onChange={(hours) =>
                                 updateResource(selectedSubject.id, r.id, {
