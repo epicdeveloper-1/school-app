@@ -17,6 +17,11 @@ const LINKS = [
     match: (path: string) => path.startsWith("/calendar"),
   },
   {
+    href: "/study-planner",
+    label: "Study Planner",
+    match: (path: string) => path.startsWith("/study-planner"),
+  },
+  {
     href: "/settings",
     label: "Settings",
     match: (path: string) => path.startsWith("/settings"),

@@ -1,0 +1,106 @@
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
+
+export interface PlanSettings {
+  dailyHours: number
+  sessionMinutes: number
+  restWeekdays: Weekday[]
+  safetyBufferDays: number
+  completeBy: string | null
+  startDate: string | null
+}
+
+export interface Resource {
+  id: string
+  title: string
+  url?: string
+  hours?: number
+  priority?: number
+}
+
+/** Reference links (textbook, syllabus, drive folder) — not scheduled. */
+export interface MiscResource {
+  id: string
+  title: string
+  url: string
+}
+
+export interface Subject {
+  id: string
+  name: string
+  /** Box-tag id — drives the colour used wherever this course name appears. */
+  tagId?: string | null
+  examDate: string
+  resources: Resource[]
+  miscResources: MiscResource[]
+}
+
+export interface ScheduleSession {
+  subjectId: string
+  resourceId: string
+  subjectName: string
+  title: string
+  minutes: number
+  url?: string
+  isReview?: boolean
+}
+
+export interface ScheduleDay {
+  date: string
+  sessions: ScheduleSession[]
+}
+
+export interface GeneratedSchedule {
+  days: ScheduleDay[]
+  generatedAt: string
+  mode: 'rules' | 'ai'
+  clarifications?: string[]
+  rationale?: string
+  aiWarning?: string
+}
+
+export interface Plan {
+  id: string
+  name: string
+  settings: PlanSettings
+  subjects: Subject[]
+  generatedSchedule?: GeneratedSchedule | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PlanSummary {
+  id: string
+  name: string
+  updatedAt: string
+  subjectCount: number
+  examSoonest: string | null
+}
+
+export interface AppSettings {
+  cursorApiKeySet: boolean
+}
+
+export interface AiEnhanceResult {
+  resourceOrders: Record<string, string[]>
+  priorityTweaks: Record<string, number>
+  clarifications: string[]
+  rationale: string
+}
+
+export interface GenerateResult {
+  schedule: GeneratedSchedule
+  clarifications?: string[]
+}
+
+export const DEFAULT_SETTINGS: PlanSettings = {
+  dailyHours: 3,
+  sessionMinutes: 50,
+  restWeekdays: [0],
+  safetyBufferDays: 2,
+  completeBy: null,
+  startDate: null
+}
+
+export function createId(prefix = 'id'): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`
+}

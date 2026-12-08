@@ -4,6 +4,12 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { pathToFileURL } = require("url");
+const {
+  getAppSettings: getStudySettings,
+  setCursorApiKey,
+  getCursorApiKey,
+} = require("./study-key");
+const { enhanceWithCursor } = require("./study-ai");
 
 function readAppProfile() {
   const fallback = { profile: "personal", appName: "Weekly Strategy" };
@@ -167,6 +173,32 @@ function openInGoogleChrome(raw) {
 }
 
 ipcMain.handle("shell:open-external", (_event, url) => openInGoogleChrome(url));
+
+ipcMain.handle("study:get-settings", () => getStudySettings());
+
+ipcMain.handle("study:set-api-key", (_event, key) => {
+  setCursorApiKey(key);
+  return getStudySettings();
+});
+
+ipcMain.handle("study:generate-ai", async (_event, plan) => {
+  const apiKey = getCursorApiKey();
+  if (!apiKey) {
+    return {
+      ok: false,
+      warning: "No Cursor API key set — generated with rules only.",
+    };
+  }
+  try {
+    const enhance = await enhanceWithCursor(plan, apiKey);
+    return { ok: true, enhance };
+  } catch (err) {
+    return {
+      ok: false,
+      warning: `${err instanceof Error ? err.message : "AI enhance failed"} — showing rule-based plan.`,
+    };
+  }
+});
 
 ipcMain.handle("storage:set", (_event, key, value) => {
   try {

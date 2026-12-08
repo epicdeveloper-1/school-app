@@ -1,0 +1,1465 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HelperText } from "@/components/helper-text";
+import { useTags } from "@/components/tags-provider";
+import { boxTagMeta } from "@/lib/box-tags";
+import { studyPlannerApi } from "@/lib/study-planner/client-api";
+import {
+  applyResourcePriority,
+  restorePriorities,
+  snapshotPriorities,
+  type PrioritySnapshot,
+} from "@/lib/study-planner/priority";
+import {
+  createId,
+  type AppSettings,
+  type MiscResource,
+  type Plan,
+  type PlanSettings,
+  type PlanSummary,
+  type Resource,
+  type Subject,
+  type Weekday,
+} from "@/lib/study-planner/types";
+import {
+  formatDuration,
+  parseBoardDuration,
+} from "@/lib/task-time";
+
+type View = "home" | "editor";
+type EditorTab = "subjects" | "schedule" | "plan-settings";
+
+const WEEKDAYS: { value: Weekday; label: string }[] = [
+  { value: 0, label: "Sun" },
+  { value: 1, label: "Mon" },
+  { value: 2, label: "Tue" },
+  { value: 3, label: "Wed" },
+  { value: 4, label: "Thu" },
+  { value: 5, label: "Fri" },
+  { value: 6, label: "Sat" },
+];
+
+function todayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatShort(iso: string): string {
+  const d = new Date(iso + "T12:00:00");
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function subjectTagColor(tagId: string | null | undefined): string | undefined {
+  if (!tagId) return undefined;
+  return boxTagMeta(tagId).color;
+}
+
+function DateField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <input
+      key={value || "empty"}
+      type="date"
+      defaultValue={value}
+      className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink"
+      onBlur={(e) => {
+        const next = e.target.value;
+        if (next !== value) onChange(next);
+      }}
+    />
+  );
+}
+
+function hoursToDisplay(hours: number | undefined): string {
+  if (hours == null || !(hours > 0)) return "";
+  return formatDuration(Math.round(hours * 60));
+}
+
+/** Same duration grammar as board boxes: `2.5h`, `2.5`, `2h 30m`, `150m`. */
+function HoursDurationField({
+  value,
+  onChange,
+  placeholder = "2h",
+  allowEmpty = true,
+  fallback,
+  "aria-label": ariaLabel = "Hours",
+}: {
+  value: number | undefined;
+  onChange: (hours: number | undefined) => void;
+  placeholder?: string;
+  allowEmpty?: boolean;
+  fallback?: number;
+  "aria-label"?: string;
+}) {
+  const [draft, setDraft] = useState(() => hoursToDisplay(value));
+
+  useEffect(() => {
+    setDraft(hoursToDisplay(value));
+  }, [value]);
+
+  function commit() {
+    const trimmed = draft.trim();
+    if (!trimmed) {
+      if (allowEmpty) {
+        onChange(undefined);
+        setDraft("");
+      } else {
+        const next = fallback ?? 1;
+        onChange(next);
+        setDraft(hoursToDisplay(next));
+      }
+      return;
+    }
+    const parsed = parseBoardDuration(trimmed);
+    if (parsed === null) {
+      setDraft(hoursToDisplay(value));
+      return;
+    }
+    const hours = parsed / 60;
+    onChange(hours);
+    setDraft(formatDuration(parsed));
+  }
+
+  return (
+    <input
+      className={fieldClass}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLInputElement).blur();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          setDraft(hoursToDisplay(value));
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+      placeholder={placeholder}
+      title="Examples: 2.5h, 2.5, 2h 30m, 150m"
+      aria-label={ariaLabel}
+    />
+  );
+}
+
+const fieldClass =
+  "w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
+const labelClass = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground uppercase";
+const btnClass =
+  "inline-flex items-center justify-center rounded-md border border-border bg-white px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+const btnPrimaryClass =
+  "inline-flex items-center justify-center rounded-md bg-ink px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
+const btnDangerClass =
+  "inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50";
+const btnGhostClass =
+  "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-ink";
+const panelClass =
+  "rounded-xl border border-border/70 bg-white/70 p-4 shadow-sm backdrop-blur-sm sm:p-5";
+
+export function StudyPlannerPanel() {
+  const { tags: boxTags } = useTags();
+  const courseTags = useMemo(
+    () => boxTags.filter((t) => t.id !== "optional"),
+    [boxTags],
+  );
+  const [view, setView] = useState<View>("home");
+  const [summaries, setSummaries] = useState<PlanSummary[]>([]);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [appSettings, setAppSettings] = useState<AppSettings>({
+    cursorApiKeySet: false,
+  });
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(
+    null,
+  );
+  const [tab, setTab] = useState<EditorTab>("subjects");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [newPlanName, setNewPlanName] = useState("");
+  const [scheduleMode, setScheduleMode] = useState<"list" | "week">("list");
+  const planRef = useRef<Plan | null>(null);
+  const savingRef = useRef(false);
+  const needsResaveRef = useRef(false);
+  const priorityUndoRef = useRef<{
+    subjectId: string;
+    snapshot: PrioritySnapshot;
+  } | null>(null);
+
+  const subjectColorById = useMemo(() => {
+    const map = new Map<string, string | undefined>();
+    for (const s of plan?.subjects ?? []) {
+      map.set(s.id, subjectTagColor(s.tagId));
+    }
+    return map;
+  }, [plan?.subjects]);
+
+  const refreshHome = useCallback(async () => {
+    const [list, settings] = await Promise.all([
+      studyPlannerApi.listPlans(),
+      studyPlannerApi.getSettings(),
+    ]);
+    setSummaries(list);
+    setAppSettings(settings);
+  }, []);
+
+  useEffect(() => {
+    void refreshHome();
+  }, [refreshHome]);
+
+  const selectedSubject = useMemo(
+    () => plan?.subjects.find((s) => s.id === selectedSubjectId) ?? null,
+    [plan, selectedSubjectId],
+  );
+
+  function setPlanState(next: Plan | null) {
+    planRef.current = next;
+    setPlan(next);
+  }
+
+  async function flushSave() {
+    if (savingRef.current) {
+      needsResaveRef.current = true;
+      return;
+    }
+    savingRef.current = true;
+    try {
+      do {
+        needsResaveRef.current = false;
+        const toSave = planRef.current;
+        if (toSave) await studyPlannerApi.savePlan(toSave);
+      } while (needsResaveRef.current);
+    } finally {
+      savingRef.current = false;
+    }
+  }
+
+  /** Optimistic local update so controlled inputs keep caret position; save in background. */
+  function persist(next: Plan): Plan {
+    const stamped: Plan = {
+      ...next,
+      updatedAt: new Date().toISOString(),
+    };
+    setPlanState(stamped);
+    void flushSave();
+    return stamped;
+  }
+
+  async function handleCreate() {
+    const created = await studyPlannerApi.createPlan(
+      newPlanName || "Untitled plan",
+    );
+    setNewPlanName("");
+    setPlanState(created);
+    setSelectedSubjectId(null);
+    setTab("subjects");
+    setView("editor");
+    await refreshHome();
+  }
+
+  async function openPlan(id: string) {
+    const loaded = await studyPlannerApi.getPlan(id);
+    if (!loaded) return;
+    setPlanState(loaded);
+    setSelectedSubjectId(loaded.subjects[0]?.id ?? null);
+    setTab(loaded.generatedSchedule ? "schedule" : "subjects");
+    setView("editor");
+  }
+
+  async function handleDelete(id: string) {
+    if (!confirm("Delete this plan?")) return;
+    await studyPlannerApi.deletePlan(id);
+    if (planRef.current?.id === id) {
+      setPlanState(null);
+      setView("home");
+    }
+    await refreshHome();
+  }
+
+  function updateSettings(patch: Partial<PlanSettings>) {
+    const current = planRef.current;
+    if (!current) return;
+    persist({
+      ...current,
+      settings: { ...current.settings, ...patch },
+    });
+  }
+
+  function addSubject() {
+    const current = planRef.current;
+    if (!current) return;
+    const subject: Subject = {
+      id: createId("sub"),
+      name: "New subject",
+      examDate: todayIso(),
+      resources: [],
+      miscResources: [],
+    };
+    const next = { ...current, subjects: [...current.subjects, subject] };
+    setSelectedSubjectId(subject.id);
+    persist(next);
+  }
+
+  function updateSubject(subjectId: string, patch: Partial<Subject>) {
+    const current = planRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId ? { ...s, ...patch } : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function removeSubject(subjectId: string) {
+    const current = planRef.current;
+    if (!current) return;
+    const subjects = current.subjects.filter((s) => s.id !== subjectId);
+    setSelectedSubjectId(subjects[0]?.id ?? null);
+    persist({ ...current, subjects });
+  }
+
+  function addResource(subjectId: string) {
+    const current = planRef.current;
+    if (!current) return;
+    const resource: Resource = {
+      id: createId("res"),
+      title: "",
+    };
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? { ...s, resources: [...s.resources, resource] }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function updateResource(
+    subjectId: string,
+    resourceId: string,
+    patch: Partial<Resource>,
+  ) {
+    const current = planRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? {
+              ...s,
+              resources: s.resources.map((r) =>
+                r.id === resourceId ? { ...r, ...patch } : r,
+              ),
+            }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function updateResourcePriority(
+    subjectId: string,
+    resourceId: string,
+    priority: number | undefined,
+  ) {
+    const current = planRef.current;
+    if (!current) return;
+    const subject = current.subjects.find((s) => s.id === subjectId);
+    if (!subject) return;
+
+    const existing = subject.resources.find((r) => r.id === resourceId);
+    if (!existing) return;
+    if (existing.priority === priority) return;
+    if (
+      priority == null &&
+      (existing.priority == null || existing.priority === undefined)
+    ) {
+      return;
+    }
+
+    const snapshot = snapshotPriorities(subject.resources);
+    const resources = applyResourcePriority(
+      subject.resources,
+      resourceId,
+      priority,
+    );
+    if (resources === subject.resources) return;
+
+    priorityUndoRef.current = { subjectId, snapshot };
+    persist({
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId ? { ...s, resources } : s,
+      ),
+    });
+  }
+
+  function undoResourcePriority(): boolean {
+    const undo = priorityUndoRef.current;
+    const current = planRef.current;
+    if (!undo || !current) return false;
+
+    const subject = current.subjects.find((s) => s.id === undo.subjectId);
+    if (!subject) {
+      priorityUndoRef.current = null;
+      return false;
+    }
+
+    const resources = restorePriorities(subject.resources, undo.snapshot);
+    priorityUndoRef.current = null;
+    persist({
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === undo.subjectId ? { ...s, resources } : s,
+      ),
+    });
+    return true;
+  }
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "z" && e.key !== "Z") return;
+      if (!priorityUndoRef.current) return;
+
+      const target = e.target;
+      if (target instanceof HTMLTextAreaElement) return;
+      if (target instanceof HTMLInputElement) {
+        const type = target.type;
+        if (
+          type === "text" ||
+          type === "search" ||
+          type === "url" ||
+          type === "email" ||
+          type === "password" ||
+          type === ""
+        ) {
+          return;
+        }
+      } else if (
+        target instanceof HTMLElement &&
+        target.isContentEditable
+      ) {
+        return;
+      }
+
+      if (undoResourcePriority()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  function removeResource(subjectId: string, resourceId: string) {
+    const current = planRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? {
+              ...s,
+              resources: s.resources.filter((r) => r.id !== resourceId),
+            }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function addMiscResource(subjectId: string) {
+    const current = planRef.current;
+    if (!current) return;
+    const misc: MiscResource = {
+      id: createId("misc"),
+      title: "",
+      url: "",
+    };
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? { ...s, miscResources: [...(s.miscResources ?? []), misc] }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function updateMiscResource(
+    subjectId: string,
+    miscId: string,
+    patch: Partial<MiscResource>,
+  ) {
+    const current = planRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? {
+              ...s,
+              miscResources: (s.miscResources ?? []).map((m) =>
+                m.id === miscId ? { ...m, ...patch } : m,
+              ),
+            }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  function removeMiscResource(subjectId: string, miscId: string) {
+    const current = planRef.current;
+    if (!current) return;
+    const next = {
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? {
+              ...s,
+              miscResources: (s.miscResources ?? []).filter(
+                (m) => m.id !== miscId,
+              ),
+            }
+          : s,
+      ),
+    };
+    persist(next);
+  }
+
+  async function generate(mode: "rules" | "ai") {
+    const current = planRef.current;
+    if (!current) return;
+    if (current.subjects.length === 0) {
+      setStatus("Add at least one subject first.");
+      return;
+    }
+    setBusy(true);
+    setStatus(mode === "ai" ? "Enhancing with Cursor…" : "Generating…");
+    try {
+      const result =
+        mode === "ai"
+          ? await studyPlannerApi.generateAi(current)
+          : await studyPlannerApi.generateRules(current);
+      persist({
+        ...planRef.current!,
+        generatedSchedule: result.schedule,
+      });
+      setTab("schedule");
+      if (result.schedule.aiWarning) {
+        setStatus(result.schedule.aiWarning);
+      } else if (result.clarifications?.length) {
+        setStatus(null);
+      } else {
+        setStatus(mode === "ai" ? "AI plan ready." : "Plan ready.");
+      }
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : "Generate failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportMd() {
+    if (!plan) return;
+    const res = await studyPlannerApi.exportMarkdown(plan);
+    if (res.ok) setStatus("Exported Markdown");
+  }
+
+  async function exportIcs() {
+    if (!plan) return;
+    const res = await studyPlannerApi.exportIcs(plan);
+    if (res.ok) setStatus("Exported calendar");
+  }
+
+  const weekChunks = useMemo(() => {
+    const days = plan?.generatedSchedule?.days ?? [];
+    if (!days.length) return [];
+    const byDate = new Map(days.map((d) => [d.date, d]));
+    const start = new Date(days[0].date + "T12:00:00");
+    start.setDate(start.getDate() - start.getDay());
+    const end = new Date(days[days.length - 1].date + "T12:00:00");
+    const chunks: {
+      date: string;
+      label: string;
+      sessions: (typeof days)[0]["sessions"];
+    }[][] = [];
+    const cursor = new Date(start);
+    while (cursor <= end || chunks.length === 0) {
+      const week: (typeof chunks)[number] = [];
+      for (let i = 0; i < 7; i++) {
+        const iso = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`;
+        const found = byDate.get(iso);
+        week.push({
+          date: iso,
+          label: String(cursor.getDate()),
+          sessions: found?.sessions ?? [],
+        });
+        cursor.setDate(cursor.getDate() + 1);
+      }
+      chunks.push(week);
+      if (cursor > end && chunks.length > 0) break;
+      if (chunks.length > 16) break;
+    }
+    return chunks;
+  }, [plan?.generatedSchedule]);
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-heading text-3xl font-semibold tracking-tight text-ink">
+            Study Planner
+          </h1>
+          <HelperText className="mt-1 text-sm text-muted-foreground">
+            Balanced plans from your resources and exam dates
+          </HelperText>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {view !== "home" && (
+            <button
+              type="button"
+              className={btnGhostClass}
+              onClick={() => {
+                setView("home");
+                void refreshHome();
+              }}
+            >
+              All plans
+            </button>
+          )}
+        </div>
+      </div>
+
+      {status && (
+        <div className="mb-4 rounded-lg border border-seafoam/30 bg-seafoam/10 px-4 py-3 text-sm text-ink">
+          {status}
+        </div>
+      )}
+
+      {view === "home" && (
+        <section className={panelClass}>
+          <h2 className="font-heading text-xl font-semibold text-ink">
+            Your plans
+          </h2>
+          <HelperText className="mt-1 text-sm text-muted-foreground">
+            Create a plan, paste resources per subject, then generate a
+            schedule.
+          </HelperText>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <input
+              className={`${fieldClass} min-w-[220px] max-w-sm`}
+              placeholder="Plan name"
+              value={newPlanName}
+              onChange={(e) => setNewPlanName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleCreate();
+              }}
+            />
+            <button
+              type="button"
+              className={btnPrimaryClass}
+              onClick={() => void handleCreate()}
+            >
+              New plan
+            </button>
+          </div>
+          <div className="mt-5 space-y-3">
+            {summaries.length === 0 && (
+              <div className="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground">
+                No plans yet. Start with a name above.
+              </div>
+            )}
+            {summaries.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-white/80 px-4 py-3"
+              >
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 text-left"
+                  onClick={() => void openPlan(s.id)}
+                >
+                  <strong className="block text-ink">{s.name}</strong>
+                  <span className="text-sm text-muted-foreground">
+                    {s.subjectCount} subject{s.subjectCount === 1 ? "" : "s"}
+                    {s.examSoonest ? ` · next exam ${s.examSoonest}` : ""}
+                    {` · updated ${new Date(s.updatedAt).toLocaleDateString()}`}
+                  </span>
+                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className={btnClass}
+                    onClick={() => void openPlan(s.id)}
+                  >
+                    Open
+                  </button>
+                  <button
+                    type="button"
+                    className={btnDangerClass}
+                    onClick={() => void handleDelete(s.id)}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {view === "editor" && plan && (
+        <>
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-[260px] flex-1">
+              <label className={labelClass}>Plan name</label>
+              <input
+                className={fieldClass}
+                value={plan.name}
+                onChange={(e) => {
+                  const current = planRef.current;
+                  if (!current) return;
+                  persist({ ...current, name: e.target.value });
+                }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={btnClass}
+                disabled={busy}
+                onClick={() => void generate("rules")}
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                className={btnPrimaryClass}
+                disabled={busy}
+                onClick={() => void generate("ai")}
+                title={
+                  appSettings.cursorApiKeySet
+                    ? "One light Cursor call"
+                    : "Needs API key in app Settings"
+                }
+              >
+                Generate with AI
+              </button>
+            </div>
+          </div>
+
+          <div className="mb-4 flex flex-wrap gap-1 rounded-lg border border-border/70 bg-white/60 p-1 backdrop-blur-sm">
+            {(
+              [
+                ["subjects", "Subjects"],
+                ["plan-settings", "Plan settings"],
+                ["schedule", "Schedule"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+                  tab === id
+                    ? "bg-ink text-primary-foreground"
+                    : "text-muted-foreground hover:text-ink"
+                }`}
+                onClick={() => setTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {tab === "subjects" && (
+            <div className="grid gap-4 lg:grid-cols-[240px_minmax(0,1fr)]">
+              <aside className={panelClass}>
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="font-heading m-0 text-lg font-semibold text-ink">
+                    Subjects
+                  </h2>
+                  <button type="button" className={btnClass} onClick={addSubject}>
+                    Add
+                  </button>
+                </div>
+                <div className="space-y-2">
+                  {plan.subjects.length === 0 && (
+                    <p className="text-sm text-muted-foreground">
+                      Add a subject to start pasting resources.
+                    </p>
+                  )}
+                  {plan.subjects.map((s) => {
+                    const color = subjectTagColor(s.tagId);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                          selectedSubjectId === s.id
+                            ? "border-seafoam/40 bg-seafoam/10"
+                            : "border-border/70 bg-white/60 hover:bg-white"
+                        }`}
+                        onClick={() => setSelectedSubjectId(s.id)}
+                      >
+                        <strong
+                          className="block text-sm text-ink"
+                          style={color ? { color } : undefined}
+                        >
+                          {s.name}
+                        </strong>
+                        <div className="text-xs text-muted-foreground">
+                          Exam {s.examDate}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </aside>
+
+              <section className={panelClass}>
+                {!selectedSubject && (
+                  <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+                    Select or add a subject.
+                  </div>
+                )}
+                {selectedSubject && (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="font-heading m-0 text-lg font-semibold text-ink">
+                        Resources
+                      </h2>
+                      <button
+                        type="button"
+                        className={btnDangerClass}
+                        onClick={() => removeSubject(selectedSubject.id)}
+                      >
+                        Remove subject
+                      </button>
+                    </div>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className={labelClass}>Subject name</label>
+                        <input
+                          className={fieldClass}
+                          value={selectedSubject.name}
+                          onChange={(e) =>
+                            updateSubject(selectedSubject.id, {
+                              name: e.target.value,
+                            })
+                          }
+                          style={{
+                            color:
+                              subjectTagColor(selectedSubject.tagId) ??
+                              undefined,
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Exam date</label>
+                        <DateField
+                          value={selectedSubject.examDate}
+                          onChange={(examDate) =>
+                            updateSubject(selectedSubject.id, { examDate })
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <label className={labelClass}>Course tag</label>
+                      <HelperText className="mb-2 text-sm text-muted-foreground">
+                        Pick a tag to colour this course wherever its name
+                        appears.
+                      </HelperText>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-pressed={!selectedSubject.tagId}
+                          onClick={() =>
+                            updateSubject(selectedSubject.id, {
+                              tagId: null,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                            !selectedSubject.tagId
+                              ? "border-ink/30 bg-ink/5 text-ink"
+                              : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
+                          }`}
+                        >
+                          None
+                        </button>
+                        {courseTags.map((meta) => {
+                          const on = selectedSubject.tagId === meta.id;
+                          return (
+                            <button
+                              key={meta.id}
+                              type="button"
+                              aria-pressed={on}
+                              onClick={() => {
+                                const patch: Partial<Subject> = {
+                                  tagId: meta.id,
+                                };
+                                const name = selectedSubject.name.trim();
+                                if (
+                                  !name ||
+                                  name === "New subject" ||
+                                  courseTags.some(
+                                    (t) =>
+                                      t.id === selectedSubject.tagId &&
+                                      t.label === name,
+                                  )
+                                ) {
+                                  patch.name = meta.label;
+                                }
+                                updateSubject(selectedSubject.id, patch);
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                on
+                                  ? "text-ink"
+                                  : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
+                              }`}
+                              style={
+                                on
+                                  ? {
+                                      borderColor: meta.color,
+                                      backgroundColor: `${meta.color}22`,
+                                      color: meta.color,
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <span
+                                className="size-1.5 rounded-full"
+                                style={{ backgroundColor: meta.color }}
+                              />
+                              {meta.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <HelperText className="mt-3 text-sm text-muted-foreground">
+                      Only the title is required. Link, hours (`2.5h`, `2h
+                      30m`, `150m`), and priority (1 = highest) are optional.
+                      Claiming a taken rank shifts the rest down — Ctrl+Z
+                      undoes.
+                    </HelperText>
+
+                    {selectedSubject.resources.map((r) => (
+                      <div
+                        key={r.id}
+                        className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
+                      >
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_7rem_5rem_auto]">
+                          <div>
+                            <label className={labelClass}>Title</label>
+                            <input
+                              className={fieldClass}
+                              placeholder="—"
+                              value={r.title}
+                              onChange={(e) =>
+                                updateResource(selectedSubject.id, r.id, {
+                                  title: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelClass}>Link</label>
+                            <input
+                              className={fieldClass}
+                              placeholder="—"
+                              value={r.url ?? ""}
+                              onChange={(e) =>
+                                updateResource(selectedSubject.id, r.id, {
+                                  url: e.target.value || undefined,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelClass}>Hours</label>
+                            <HoursDurationField
+                              value={r.hours}
+                              placeholder="2h"
+                              aria-label={`Hours for ${r.title || "resource"}`}
+                              onChange={(hours) =>
+                                updateResource(selectedSubject.id, r.id, {
+                                  hours,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelClass}>Priority</label>
+                            <input
+                              className={fieldClass}
+                              type="number"
+                              min={1}
+                              placeholder="—"
+                              value={r.priority ?? ""}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                updateResourcePriority(
+                                  selectedSubject.id,
+                                  r.id,
+                                  raw === "" ? undefined : Number(raw),
+                                );
+                              }}
+                              onKeyDown={(e) => {
+                                if (
+                                  (e.ctrlKey || e.metaKey) &&
+                                  !e.altKey &&
+                                  !e.shiftKey &&
+                                  (e.key === "z" || e.key === "Z")
+                                ) {
+                                  if (undoResourcePriority()) {
+                                    e.preventDefault();
+                                  }
+                                }
+                              }}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            className={`${btnDangerClass} self-end`}
+                            onClick={() =>
+                              removeResource(selectedSubject.id, r.id)
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        className={btnClass}
+                        onClick={() => addResource(selectedSubject.id)}
+                      >
+                        Add resource
+                      </button>
+                    </div>
+
+                    <div className="mt-6 border-t border-border/70 pt-4">
+                      <h3 className="m-0 text-base font-semibold text-ink">
+                        Miscellaneous
+                      </h3>
+                      <HelperText className="mt-1 text-sm text-muted-foreground">
+                        Reference links that aren&apos;t scheduled —
+                        textbooks, syllabi, drive folders.
+                      </HelperText>
+                    </div>
+
+                    {(selectedSubject.miscResources ?? []).map((m) => (
+                      <div
+                        key={m.id}
+                        className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
+                      >
+                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto_auto]">
+                          <div>
+                            <label className={labelClass}>Title</label>
+                            <input
+                              className={fieldClass}
+                              placeholder="—"
+                              value={m.title}
+                              onChange={(e) =>
+                                updateMiscResource(selectedSubject.id, m.id, {
+                                  title: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className={labelClass}>Link</label>
+                            <input
+                              className={fieldClass}
+                              placeholder="—"
+                              value={m.url}
+                              onChange={(e) =>
+                                updateMiscResource(selectedSubject.id, m.id, {
+                                  url: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          {m.url.trim() ? (
+                            <a
+                              className={`${btnClass} self-end text-center no-underline`}
+                              href={m.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open
+                            </a>
+                          ) : (
+                            <span
+                              className={`${btnClass} self-end opacity-45`}
+                              aria-disabled
+                            >
+                              Open
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className={`${btnDangerClass} self-end`}
+                            onClick={() =>
+                              removeMiscResource(selectedSubject.id, m.id)
+                            }
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div className="mt-3">
+                      <button
+                        type="button"
+                        className={btnClass}
+                        onClick={() => addMiscResource(selectedSubject.id)}
+                      >
+                        Add miscellaneous
+                      </button>
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+          )}
+
+          {tab === "plan-settings" && (
+            <section className={panelClass}>
+              <h2 className="font-heading text-xl font-semibold text-ink">
+                Plan settings
+              </h2>
+              <HelperText className="mt-1 text-sm text-muted-foreground">
+                Safety buffer finishes content before the exam. Complete-by
+                caps the horizon.
+              </HelperText>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <label className={labelClass}>Daily study hours</label>
+                  <HoursDurationField
+                    value={plan.settings.dailyHours}
+                    allowEmpty={false}
+                    fallback={1}
+                    placeholder="3h"
+                    aria-label="Daily study hours"
+                    onChange={(hours) =>
+                      updateSettings({
+                        dailyHours: hours ?? 1,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Session length (minutes)</label>
+                  <input
+                    className={fieldClass}
+                    type="number"
+                    min={15}
+                    step={5}
+                    value={plan.settings.sessionMinutes}
+                    onChange={(e) =>
+                      updateSettings({
+                        sessionMinutes: Number(e.target.value) || 50,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>
+                    Safety buffer (days before exam)
+                  </label>
+                  <input
+                    className={fieldClass}
+                    type="number"
+                    min={0}
+                    value={plan.settings.safetyBufferDays}
+                    onChange={(e) =>
+                      updateSettings({
+                        safetyBufferDays: Number(e.target.value) || 0,
+                      })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Complete by (optional)</label>
+                  <DateField
+                    value={plan.settings.completeBy ?? ""}
+                    onChange={(v) =>
+                      updateSettings({ completeBy: v || null })
+                    }
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Start date (optional)</label>
+                  <DateField
+                    value={plan.settings.startDate ?? ""}
+                    onChange={(v) => updateSettings({ startDate: v || null })}
+                  />
+                </div>
+              </div>
+              <div className="mt-4">
+                <label className={labelClass}>Rest days</label>
+                <div className="flex flex-wrap gap-3">
+                  {WEEKDAYS.map((d) => {
+                    const checked = plan.settings.restWeekdays.includes(d.value);
+                    return (
+                      <label
+                        key={d.value}
+                        className="inline-flex items-center gap-2 text-sm text-ink"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const rest = checked
+                              ? plan.settings.restWeekdays.filter(
+                                  (x) => x !== d.value,
+                                )
+                              : [...plan.settings.restWeekdays, d.value];
+                            updateSettings({
+                              restWeekdays: rest as Weekday[],
+                            });
+                          }}
+                        />
+                        {d.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {tab === "schedule" && (
+            <section className={panelClass}>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-heading m-0 text-xl font-semibold text-ink">
+                    Schedule
+                  </h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {plan.generatedSchedule
+                      ? `${plan.generatedSchedule.mode === "ai" ? "AI-enhanced" : "Rule-based"} · ${new Date(plan.generatedSchedule.generatedAt).toLocaleString()}`
+                      : "Generate a plan to see your day list and week view."}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={
+                      scheduleMode === "list" ? btnPrimaryClass : btnClass
+                    }
+                    onClick={() => setScheduleMode("list")}
+                  >
+                    Day list
+                  </button>
+                  <button
+                    type="button"
+                    className={
+                      scheduleMode === "week" ? btnPrimaryClass : btnClass
+                    }
+                    onClick={() => setScheduleMode("week")}
+                  >
+                    Week
+                  </button>
+                  <button
+                    type="button"
+                    className={btnClass}
+                    disabled={!plan.generatedSchedule}
+                    onClick={() => void exportMd()}
+                  >
+                    Export MD
+                  </button>
+                  <button
+                    type="button"
+                    className={btnClass}
+                    disabled={!plan.generatedSchedule}
+                    onClick={() => void exportIcs()}
+                  >
+                    Export ICS
+                  </button>
+                </div>
+              </div>
+
+              {plan.generatedSchedule?.aiWarning && (
+                <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                  {plan.generatedSchedule.aiWarning}
+                </div>
+              )}
+              {plan.generatedSchedule?.rationale && (
+                <div className="mt-4 rounded-lg border border-seafoam/30 bg-seafoam/10 px-4 py-3 text-sm text-ink">
+                  {plan.generatedSchedule.rationale}
+                </div>
+              )}
+              {!!plan.generatedSchedule?.clarifications?.length && (
+                <div className="mt-4 rounded-lg border border-border/70 bg-white/80 px-4 py-3">
+                  <strong className="text-ink">Clarifications</strong>
+                  <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
+                    {plan.generatedSchedule.clarifications.map((q) => (
+                      <li key={q}>{q}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {!plan.generatedSchedule && (
+                <div className="mt-6 rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
+                  No schedule yet.
+                </div>
+              )}
+
+              {plan.generatedSchedule && scheduleMode === "list" && (
+                <div className="mt-4 space-y-3">
+                  {plan.generatedSchedule.days.map((day) => {
+                    const total = day.sessions.reduce(
+                      (s, x) => s + x.minutes,
+                      0,
+                    );
+                    return (
+                      <div
+                        key={day.date}
+                        className="rounded-lg border border-border/70 bg-white/80 p-4"
+                      >
+                        <h3 className="mb-2 flex items-center gap-2 text-base font-semibold text-ink">
+                          {formatShort(day.date)}
+                          <span className="rounded-full bg-seafoam/15 px-2 py-0.5 text-xs font-medium text-seafoam">
+                            {(total / 60).toFixed(1)}h
+                          </span>
+                        </h3>
+                        {day.sessions.map((session, idx) => {
+                          const color = subjectColorById.get(session.subjectId);
+                          return (
+                            <div
+                              key={`${session.resourceId}-${idx}`}
+                              className="flex items-start justify-between gap-3 border-t border-border/50 py-2 text-sm first:border-t-0"
+                            >
+                              <div className="text-ink">
+                                <strong style={color ? { color } : undefined}>
+                                  {session.subjectName}
+                                </strong>
+                                {" · "}
+                                {session.title}
+                                {session.isReview && (
+                                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
+                                    review
+                                  </span>
+                                )}
+                                {session.url && (
+                                  <>
+                                    {" "}
+                                    <a
+                                      href={session.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-seafoam underline-offset-2 hover:underline"
+                                    >
+                                      link
+                                    </a>
+                                  </>
+                                )}
+                              </div>
+                              <span className="shrink-0 text-muted-foreground">
+                                {session.minutes}m
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {plan.generatedSchedule && scheduleMode === "week" && (
+                <div className="mt-4 space-y-4">
+                  {weekChunks.map((week, wi) => (
+                    <div key={wi}>
+                      <div className="mb-2 text-sm text-muted-foreground">
+                        Week of {formatShort(week[0].date)}
+                      </div>
+                      <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
+                        {week.map((cell) => (
+                          <div
+                            key={cell.date}
+                            className={`min-h-24 rounded-lg border p-2 text-xs ${
+                              cell.sessions.length
+                                ? "border-border/70 bg-white/80"
+                                : "border-dashed border-border/50 bg-white/40 text-muted-foreground"
+                            }`}
+                          >
+                            <strong className="block text-ink">
+                              {
+                                WEEKDAYS[
+                                  new Date(cell.date + "T12:00:00").getDay()
+                                ].label
+                              }{" "}
+                              {cell.label}
+                            </strong>
+                            <div className="mt-2 space-y-1">
+                              {cell.sessions.slice(0, 4).map((s, i) => {
+                                const color = subjectColorById.get(s.subjectId);
+                                return (
+                                  <span
+                                    key={i}
+                                    className={`block truncate rounded px-1.5 py-0.5 ${
+                                      color ? "" : "bg-seafoam/10 text-ink"
+                                    }`}
+                                    style={
+                                      color
+                                        ? {
+                                            color,
+                                            backgroundColor: `${color}22`,
+                                          }
+                                        : undefined
+                                    }
+                                    title={`${s.subjectName}: ${s.title}`}
+                                  >
+                                    {s.subjectName.split(" ")[0]} {s.minutes}m
+                                  </span>
+                                );
+                              })}
+                              {cell.sessions.length > 4 && (
+                                <span className="text-muted-foreground">
+                                  +{cell.sessions.length - 4} more
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

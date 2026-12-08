@@ -11,6 +11,21 @@ export type DesktopBackupResult =
       error?: string;
     };
 
+type StudyAppSettings = {
+  cursorApiKeySet: boolean;
+};
+
+type StudyAiEnhancePayload = {
+  ok: boolean;
+  warning?: string;
+  enhance?: {
+    resourceOrders: Record<string, string[]>;
+    priorityTweaks: Record<string, number>;
+    clarifications: string[];
+    rationale: string;
+  };
+};
+
 declare global {
   interface Window {
     weeklyStrategy?: {
@@ -21,6 +36,9 @@ declare global {
       /** Copy all local storage JSON into userData/backups/YYYY-MM-DD. */
       backupDaily?: () => Promise<DesktopBackupResult>;
       openExternal?: (url: string) => Promise<boolean>;
+      studyGetSettings?: () => Promise<StudyAppSettings>;
+      studySetApiKey?: (key: string | null) => Promise<StudyAppSettings>;
+      studyGenerateAi?: (plan: unknown) => Promise<StudyAiEnhancePayload>;
     };
   }
 }
