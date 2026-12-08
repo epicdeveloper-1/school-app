@@ -14,6 +14,7 @@ export const SYNC_STORAGE_KEYS = [
   "box-tags-registry-v1",
   "calendar-week-start-v1",
   "board-completed-display-v1",
+  "hide-helper-descriptions-v1",
   "cs234-checklist-v1",
 ] as const;
 

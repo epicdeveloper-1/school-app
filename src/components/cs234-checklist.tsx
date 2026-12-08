@@ -15,6 +15,7 @@ import {
   subscribeCs234,
   toggleCs234Item,
 } from "@/lib/cs234-checklist";
+import { useHideHelperDescriptions } from "@/components/helper-text";
 import { useHasPersonalFeatures } from "@/lib/personal-access";
 
 function ItemRow({
@@ -53,6 +54,7 @@ function ItemRow({
 
 export function Cs234Checklist() {
   const personal = useHasPersonalFeatures();
+  const hideHelpers = useHideHelperDescriptions();
   const [items, setItems] = useState<Cs234ChecklistItem[]>([]);
   const [ready, setReady] = useState(false);
 
@@ -105,8 +107,12 @@ export function Cs234Checklist() {
             CS 234 checklist
           </h2>
           <p className="mt-2 max-w-xl text-muted-foreground">
-            Check off once — it syncs everywhere this item appears, including
-            Friday/Saturday on the weekly board.{" "}
+            {!hideHelpers ? (
+              <>
+                Check off once — it syncs everywhere this item appears,
+                including Friday/Saturday on the weekly board.{" "}
+              </>
+            ) : null}
             {done} of {items.length} items done.
           </p>
           <div className="mt-4 h-px w-full origin-left bg-gradient-to-r from-seafoam via-glow/70 to-transparent animate-draw-line" />

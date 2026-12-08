@@ -36,6 +36,7 @@ import {
   TaskEstimateInput,
 } from "@/components/day-timing";
 import { BoxText } from "@/components/box-text";
+import { HelperText } from "@/components/helper-text";
 import { openLinkPopover } from "@/components/link-url-popover";
 import { SubBoxList, SubBoxToggle } from "@/components/sub-box-list";
 import { handleTaskLinkKey } from "@/components/task-link-key";
@@ -2294,10 +2295,10 @@ export function WeeklyStrategyBoard() {
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
               Your strategy board
             </h2>
-            <p className="mt-2 max-w-xl text-muted-foreground">
+            <HelperText className="mt-2 max-w-xl text-muted-foreground">
               Finish the boxes → you’re on track. Saved on this device — edit
               freely.
-            </p>
+            </HelperText>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <span

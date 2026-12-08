@@ -1,4 +1,5 @@
 import { AppNav } from "@/components/app-nav";
+import { HelperText } from "@/components/helper-text";
 import { HeroDetail, HeroEyebrow, SiteFooter } from "@/components/profile-copy";
 import { WeeklyStrategyBoard } from "@/components/weekly-strategy-board";
 import { Cs234Checklist } from "@/components/cs234-checklist";
@@ -30,9 +31,9 @@ export default function Home() {
           <h1 className="animate-rise-delay-1 font-heading max-w-3xl text-5xl leading-[1.05] font-semibold tracking-tight text-ink sm:text-6xl md:text-7xl">
             Weekly Strategy
           </h1>
-          <p className="animate-rise-delay-2 mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
+          <HelperText className="animate-rise-delay-2 mt-5 max-w-xl text-lg leading-relaxed text-muted-foreground sm:text-xl">
             <HeroDetail />
-          </p>
+          </HelperText>
           <div className="animate-rise-delay-2 mt-8 flex flex-wrap gap-3">
             <a
               href="#board"

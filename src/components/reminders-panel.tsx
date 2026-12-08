@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
 import { BoxTagPicker, TaskTagPrefixes } from "@/components/box-tag-picker";
 import { BoxText } from "@/components/box-text";
+import { HelperText } from "@/components/helper-text";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -340,10 +341,10 @@ export function RemindersPanel() {
         <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
           Reminders
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <HelperText className="mt-1 text-sm text-muted-foreground">
           Simple checkboxes. Pin any reminder onto today&apos;s board as a
           linked box.
-        </p>
+        </HelperText>
         <div className="mt-4 h-px w-full origin-left bg-gradient-to-r from-seafoam via-glow/70 to-transparent animate-draw-line" />
       </div>
 

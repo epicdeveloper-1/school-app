@@ -17,6 +17,7 @@ import {
 import { reloadBoardCompletedDisplayFromDisk } from "./board-completed-display";
 import { reloadCalendarWeekStartFromDisk } from "./calendar-week-start";
 import { reloadCs234ChecklistFromDisk } from "./cs234-checklist";
+import { reloadHideHelperDescriptionsFromDisk } from "./hide-helper-descriptions";
 import { readStorage, writeStorage } from "./storage";
 import { reloadDueEventsStoreFromDisk } from "./due-events";
 import { reloadRecurringTodosStoreFromDisk } from "./recurring-todos";
@@ -41,6 +42,7 @@ export async function reloadAllAppDataStores(): Promise<void> {
   await reloadRemindersStoreFromDisk();
   await reloadCalendarWeekStartFromDisk();
   await reloadBoardCompletedDisplayFromDisk();
+  await reloadHideHelperDescriptionsFromDisk();
   await reloadCs234ChecklistFromDisk();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(DATA_SYNC_EVENT));

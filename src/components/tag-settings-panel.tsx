@@ -14,6 +14,7 @@ import {
   DropIndicator,
   ReorderRow,
 } from "@/components/reorder-list";
+import { HelperText } from "@/components/helper-text";
 import { useTags } from "@/components/tags-provider";
 import { TAG_COLOR_PRESETS } from "@/lib/tag-registry";
 import type { BoxTagMeta } from "@/lib/box-tags";
@@ -298,11 +299,11 @@ export function TagSettingsPanel() {
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="font-heading text-lg font-semibold text-ink">Tags</h2>
-          <p className="mt-0.5 text-sm text-muted-foreground">
+          <HelperText className="mt-0.5 text-sm text-muted-foreground">
             {isMoving
               ? "Drag the dots to reorder — that order is used on multi-tag boxes."
               : "Click Move to reorder. Click a tag to rename, recolor, or delete it."}
-          </p>
+          </HelperText>
         </div>
         {tags.length > 1 && (
           <Button

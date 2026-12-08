@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { HelperText } from "@/components/helper-text";
 import type { DayKey } from "@/lib/week-plan";
 import {
   CALENDAR_WEEK_START_OPTIONS,
@@ -35,10 +36,10 @@ export function CalendarSettingsPanel() {
   return (
     <section className="rounded-xl border border-border/70 bg-card/90 px-4 py-4">
       <h2 className="font-heading text-lg font-semibold text-ink">Calendar</h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">
+      <HelperText className="mt-0.5 text-sm text-muted-foreground">
         First column of each week on the calendar. Week of and Week prior stay
         on Monday–Sunday board weeks.
-      </p>
+      </HelperText>
       <label className="mt-3 block text-xs font-medium text-muted-foreground">
         Week starts on
         <select

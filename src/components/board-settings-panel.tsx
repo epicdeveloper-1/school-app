@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { HelperText } from "@/components/helper-text";
 import {
   BOARD_COMPLETED_DISPLAY_OPTIONS,
   DEFAULT_BOARD_COMPLETED_DISPLAY,
@@ -34,9 +35,9 @@ export function BoardSettingsPanel() {
   return (
     <section className="rounded-xl border border-border/70 bg-card/90 px-4 py-4">
       <h2 className="font-heading text-lg font-semibold text-ink">Board</h2>
-      <p className="mt-0.5 text-sm text-muted-foreground">
+      <HelperText className="mt-0.5 text-sm text-muted-foreground">
         How checked boxes behave on each day of the weekly checklist.
-      </p>
+      </HelperText>
       <fieldset className="mt-3 space-y-2" disabled={!ready}>
         <legend className="text-xs font-medium text-muted-foreground">
           Completed boxes

@@ -4,7 +4,9 @@ import { AppNav } from "@/components/app-nav";
 import { SettingsIntro, SiteFooter } from "@/components/profile-copy";
 import { BoardSettingsPanel } from "@/components/board-settings-panel";
 import { CalendarSettingsPanel } from "@/components/calendar-settings-panel";
+import { DisplaySettingsPanel } from "@/components/display-settings-panel";
 import { TagSettingsPanel } from "@/components/tag-settings-panel";
+import { HelperText } from "@/components/helper-text";
 
 function NoAccountPanel() {
   return null;
@@ -41,13 +43,14 @@ export default function SettingsPage() {
         <h1 className="font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
           Settings
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <HelperText className="mt-1 text-sm text-muted-foreground">
           <SettingsIntro />
-        </p>
+        </HelperText>
 
         <AccountPanel />
 
         <div className="mt-6 space-y-8">
+          <DisplaySettingsPanel />
           <BoardSettingsPanel />
           <CalendarSettingsPanel />
           <TagSettingsPanel />
