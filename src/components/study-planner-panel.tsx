@@ -187,13 +187,21 @@ export function StudyPlannerPanel() {
   const [status, setStatus] = useState<string | null>(null);
   const [newPlanName, setNewPlanName] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"list" | "week">("list");
+  const [subjectDraft, setSubjectDraft] = useState<Subject | null>(null);
   const planRef = useRef<Plan | null>(null);
+  const subjectDraftRef = useRef<Subject | null>(null);
   const savingRef = useRef(false);
   const needsResaveRef = useRef(false);
   const priorityUndoRef = useRef<{
     subjectId: string;
     snapshot: PrioritySnapshot;
   } | null>(null);
+  const subjectEditing = subjectDraft != null;
+
+  function setSubjectDraftState(next: Subject | null) {
+    subjectDraftRef.current = next;
+    setSubjectDraft(next);
+  }
 
   const subjectColorById = useMemo(() => {
     const map = new Map<string, string | undefined>();
@@ -220,6 +228,51 @@ export function StudyPlannerPanel() {
     () => plan?.subjects.find((s) => s.id === selectedSubjectId) ?? null,
     [plan, selectedSubjectId],
   );
+
+  const editingSubject = subjectDraft;
+
+  function cloneSubject(subject: Subject): Subject {
+    return structuredClone(subject);
+  }
+
+  function beginEditSubject(subject: Subject) {
+    priorityUndoRef.current = null;
+    setSubjectDraftState(cloneSubject(subject));
+  }
+
+  function cancelEditSubject() {
+    priorityUndoRef.current = null;
+    setSubjectDraftState(null);
+  }
+
+  function saveEditSubject() {
+    const draft = subjectDraftRef.current;
+    const current = planRef.current;
+    if (!draft || !current) return;
+    persist({
+      ...current,
+      subjects: current.subjects.map((s) => (s.id === draft.id ? draft : s)),
+    });
+    priorityUndoRef.current = null;
+    setSubjectDraftState(null);
+  }
+
+  function selectSubject(id: string) {
+    if (subjectDraftRef.current?.id === id) {
+      setSelectedSubjectId(id);
+      return;
+    }
+    cancelEditSubject();
+    setSelectedSubjectId(id);
+  }
+
+  function patchSubjectDraft(patch: Partial<Subject>) {
+    setSubjectDraft((prev) => {
+      const next = prev ? { ...prev, ...patch } : prev;
+      subjectDraftRef.current = next;
+      return next;
+    });
+  }
 
   function setPlanState(next: Plan | null) {
     planRef.current = next;
@@ -259,6 +312,7 @@ export function StudyPlannerPanel() {
       newPlanName || "Untitled plan",
     );
     setNewPlanName("");
+    cancelEditSubject();
     setPlanState(created);
     setSelectedSubjectId(null);
     setTab("subjects");
@@ -269,6 +323,7 @@ export function StudyPlannerPanel() {
   async function openPlan(id: string) {
     const loaded = await studyPlannerApi.getPlan(id);
     if (!loaded) return;
+    cancelEditSubject();
     setPlanState(loaded);
     setSelectedSubjectId(loaded.subjects[0]?.id ?? null);
     setTab(loaded.generatedSchedule ? "schedule" : "subjects");
@@ -307,9 +362,14 @@ export function StudyPlannerPanel() {
     const next = { ...current, subjects: [...current.subjects, subject] };
     setSelectedSubjectId(subject.id);
     persist(next);
+    beginEditSubject(subject);
   }
 
   function updateSubject(subjectId: string, patch: Partial<Subject>) {
+    if (subjectDraftRef.current?.id === subjectId) {
+      patchSubjectDraft(patch);
+      return;
+    }
     const current = planRef.current;
     if (!current) return;
     const next = {
@@ -324,18 +384,29 @@ export function StudyPlannerPanel() {
   function removeSubject(subjectId: string) {
     const current = planRef.current;
     if (!current) return;
+    if (subjectDraftRef.current?.id === subjectId) cancelEditSubject();
     const subjects = current.subjects.filter((s) => s.id !== subjectId);
     setSelectedSubjectId(subjects[0]?.id ?? null);
     persist({ ...current, subjects });
   }
 
   function addResource(subjectId: string) {
-    const current = planRef.current;
-    if (!current) return;
     const resource: Resource = {
       id: createId("res"),
       title: "",
     };
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? { ...prev, resources: [...prev.resources, resource] }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
+    const current = planRef.current;
+    if (!current) return;
     const next = {
       ...current,
       subjects: current.subjects.map((s) =>
@@ -352,6 +423,21 @@ export function StudyPlannerPanel() {
     resourceId: string,
     patch: Partial<Resource>,
   ) {
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? {
+              ...prev,
+              resources: prev.resources.map((r) =>
+                r.id === resourceId ? { ...r, ...patch } : r,
+              ),
+            }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
     const current = planRef.current;
     if (!current) return;
     const next = {
@@ -375,9 +461,11 @@ export function StudyPlannerPanel() {
     resourceId: string,
     priority: number | undefined,
   ) {
-    const current = planRef.current;
-    if (!current) return;
-    const subject = current.subjects.find((s) => s.id === subjectId);
+    const draft = subjectDraftRef.current;
+    const subject =
+      draft?.id === subjectId
+        ? draft
+        : planRef.current?.subjects.find((s) => s.id === subjectId);
     if (!subject) return;
 
     const existing = subject.resources.find((r) => r.id === resourceId);
@@ -399,6 +487,16 @@ export function StudyPlannerPanel() {
     if (resources === subject.resources) return;
 
     priorityUndoRef.current = { subjectId, snapshot };
+    if (draft?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev ? { ...prev, resources } : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
+    const current = planRef.current;
+    if (!current) return;
     persist({
       ...current,
       subjects: current.subjects.map((s) =>
@@ -409,8 +507,24 @@ export function StudyPlannerPanel() {
 
   function undoResourcePriority(): boolean {
     const undo = priorityUndoRef.current;
+    if (!undo) return false;
+
+    if (subjectDraftRef.current?.id === undo.subjectId) {
+      setSubjectDraft((prev) => {
+        if (!prev) return prev;
+        const next = {
+          ...prev,
+          resources: restorePriorities(prev.resources, undo.snapshot),
+        };
+        subjectDraftRef.current = next;
+        return next;
+      });
+      priorityUndoRef.current = null;
+      return true;
+    }
+
     const current = planRef.current;
-    if (!undo || !current) return false;
+    if (!current) return false;
 
     const subject = current.subjects.find((s) => s.id === undo.subjectId);
     if (!subject) {
@@ -467,6 +581,19 @@ export function StudyPlannerPanel() {
   }, []);
 
   function removeResource(subjectId: string, resourceId: string) {
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? {
+              ...prev,
+              resources: prev.resources.filter((r) => r.id !== resourceId),
+            }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
     const current = planRef.current;
     if (!current) return;
     const next = {
@@ -484,13 +611,26 @@ export function StudyPlannerPanel() {
   }
 
   function addMiscResource(subjectId: string) {
-    const current = planRef.current;
-    if (!current) return;
     const misc: MiscResource = {
       id: createId("misc"),
       title: "",
       url: "",
     };
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? {
+              ...prev,
+              miscResources: [...(prev.miscResources ?? []), misc],
+            }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
+    const current = planRef.current;
+    if (!current) return;
     const next = {
       ...current,
       subjects: current.subjects.map((s) =>
@@ -507,6 +647,21 @@ export function StudyPlannerPanel() {
     miscId: string,
     patch: Partial<MiscResource>,
   ) {
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? {
+              ...prev,
+              miscResources: (prev.miscResources ?? []).map((m) =>
+                m.id === miscId ? { ...m, ...patch } : m,
+              ),
+            }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
     const current = planRef.current;
     if (!current) return;
     const next = {
@@ -526,6 +681,21 @@ export function StudyPlannerPanel() {
   }
 
   function removeMiscResource(subjectId: string, miscId: string) {
+    if (subjectDraftRef.current?.id === subjectId) {
+      setSubjectDraft((prev) => {
+        const next = prev
+          ? {
+              ...prev,
+              miscResources: (prev.miscResources ?? []).filter(
+                (m) => m.id !== miscId,
+              ),
+            }
+          : prev;
+        subjectDraftRef.current = next;
+        return next;
+      });
+      return;
+    }
     const current = planRef.current;
     if (!current) return;
     const next = {
@@ -638,6 +808,7 @@ export function StudyPlannerPanel() {
               type="button"
               className={btnGhostClass}
               onClick={() => {
+                cancelEditSubject();
                 setView("home");
                 void refreshHome();
               }}
@@ -782,7 +953,10 @@ export function StudyPlannerPanel() {
                     ? "bg-ink text-primary-foreground"
                     : "text-muted-foreground hover:text-ink"
                 }`}
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  if (id !== "subjects") cancelEditSubject();
+                  setTab(id);
+                }}
               >
                 {label}
               </button>
@@ -817,7 +991,7 @@ export function StudyPlannerPanel() {
                             ? "border-seafoam/40 bg-seafoam/10"
                             : "border-border/70 bg-white/60 hover:bg-white"
                         }`}
-                        onClick={() => setSelectedSubjectId(s.id)}
+                        onClick={() => selectSubject(s.id)}
                       >
                         <strong
                           className="block text-sm text-ink"
@@ -840,34 +1014,177 @@ export function StudyPlannerPanel() {
                     Select or add a subject.
                   </div>
                 )}
-                {selectedSubject && (
+                {selectedSubject && !subjectEditing && (
+                  <>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2
+                          className="font-heading m-0 text-xl font-semibold text-ink"
+                          style={{
+                            color:
+                              subjectTagColor(selectedSubject.tagId) ??
+                              undefined,
+                          }}
+                        >
+                          {selectedSubject.name}
+                        </h2>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          Exam {formatShort(selectedSubject.examDate)}
+                          {selectedSubject.tagId
+                            ? ` · ${
+                                courseTags.find(
+                                  (t) => t.id === selectedSubject.tagId,
+                                )?.label ?? "Tagged"
+                              }`
+                            : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={btnPrimaryClass}
+                        onClick={() => beginEditSubject(selectedSubject)}
+                      >
+                        Edit
+                      </button>
+                    </div>
+
+                    <div className="mt-5">
+                      <h3 className="m-0 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+                        Resources
+                        <span className="ml-2 font-medium normal-case text-muted-foreground/80">
+                          {selectedSubject.resources.length}
+                        </span>
+                      </h3>
+                      {selectedSubject.resources.length === 0 ? (
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          No resources yet.
+                        </p>
+                      ) : (
+                        <ul className="mt-2 divide-y divide-border/60">
+                          {[...selectedSubject.resources]
+                            .sort((a, b) => {
+                              const ap = a.priority ?? Number.POSITIVE_INFINITY;
+                              const bp = b.priority ?? Number.POSITIVE_INFINITY;
+                              if (ap !== bp) return ap - bp;
+                              return a.title.localeCompare(b.title);
+                            })
+                            .map((r) => (
+                              <li
+                                key={r.id}
+                                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
+                              >
+                                <div className="min-w-0 text-ink">
+                                  {r.priority != null && (
+                                    <span className="mr-2 text-xs font-medium text-muted-foreground">
+                                      #{r.priority}
+                                    </span>
+                                  )}
+                                  <span className="font-medium">
+                                    {r.title.trim() || "Untitled"}
+                                  </span>
+                                  {r.url ? (
+                                    <>
+                                      {" "}
+                                      <a
+                                        href={r.url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-seafoam underline-offset-2 hover:underline"
+                                      >
+                                        link
+                                      </a>
+                                    </>
+                                  ) : null}
+                                </div>
+                                <span className="shrink-0 text-muted-foreground">
+                                  {r.hours != null && r.hours > 0
+                                    ? formatDuration(Math.round(r.hours * 60))
+                                    : "—"}
+                                </span>
+                              </li>
+                            ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="mt-5 border-t border-border/70 pt-4">
+                      <h3 className="m-0 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
+                        Miscellaneous
+                        <span className="ml-2 font-medium normal-case text-muted-foreground/80">
+                          {(selectedSubject.miscResources ?? []).length}
+                        </span>
+                      </h3>
+                      {(selectedSubject.miscResources ?? []).length === 0 ? (
+                        <p className="mt-2 text-sm text-muted-foreground">
+                          No miscellaneous links.
+                        </p>
+                      ) : (
+                        <ul className="mt-2 divide-y divide-border/60">
+                          {(selectedSubject.miscResources ?? []).map((m) => (
+                            <li
+                              key={m.id}
+                              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
+                            >
+                              <span className="font-medium text-ink">
+                                {m.title.trim() || "Untitled"}
+                              </span>
+                              {m.url.trim() ? (
+                                <a
+                                  href={m.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-seafoam underline-offset-2 hover:underline"
+                                >
+                                  Open
+                                </a>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                {selectedSubject && subjectEditing && editingSubject && (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="font-heading m-0 text-lg font-semibold text-ink">
-                        Resources
+                        Edit subject
                       </h2>
-                      <button
-                        type="button"
-                        className={btnDangerClass}
-                        onClick={() => removeSubject(selectedSubject.id)}
-                      >
-                        Remove subject
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={btnGhostClass}
+                          onClick={cancelEditSubject}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className={btnPrimaryClass}
+                          onClick={saveEditSubject}
+                        >
+                          Save
+                        </button>
+                      </div>
                     </div>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
                       <div>
                         <label className={labelClass}>Subject name</label>
                         <input
                           className={fieldClass}
-                          value={selectedSubject.name}
+                          value={editingSubject.name}
                           onChange={(e) =>
-                            updateSubject(selectedSubject.id, {
+                            updateSubject(editingSubject.id, {
                               name: e.target.value,
                             })
                           }
                           style={{
                             color:
-                              subjectTagColor(selectedSubject.tagId) ??
+                              subjectTagColor(editingSubject.tagId) ??
                               undefined,
                           }}
                         />
@@ -875,9 +1192,9 @@ export function StudyPlannerPanel() {
                       <div>
                         <label className={labelClass}>Exam date</label>
                         <DateField
-                          value={selectedSubject.examDate}
+                          value={editingSubject.examDate}
                           onChange={(examDate) =>
-                            updateSubject(selectedSubject.id, { examDate })
+                            updateSubject(editingSubject.id, { examDate })
                           }
                         />
                       </div>
@@ -892,14 +1209,14 @@ export function StudyPlannerPanel() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          aria-pressed={!selectedSubject.tagId}
+                          aria-pressed={!editingSubject.tagId}
                           onClick={() =>
-                            updateSubject(selectedSubject.id, {
+                            updateSubject(editingSubject.id, {
                               tagId: null,
                             })
                           }
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-                            !selectedSubject.tagId
+                            !editingSubject.tagId
                               ? "border-ink/30 bg-ink/5 text-ink"
                               : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
                           }`}
@@ -907,7 +1224,7 @@ export function StudyPlannerPanel() {
                           None
                         </button>
                         {courseTags.map((meta) => {
-                          const on = selectedSubject.tagId === meta.id;
+                          const on = editingSubject.tagId === meta.id;
                           return (
                             <button
                               key={meta.id}
@@ -917,19 +1234,19 @@ export function StudyPlannerPanel() {
                                 const patch: Partial<Subject> = {
                                   tagId: meta.id,
                                 };
-                                const name = selectedSubject.name.trim();
+                                const name = editingSubject.name.trim();
                                 if (
                                   !name ||
                                   name === "New subject" ||
                                   courseTags.some(
                                     (t) =>
-                                      t.id === selectedSubject.tagId &&
+                                      t.id === editingSubject.tagId &&
                                       t.label === name,
                                   )
                                 ) {
                                   patch.name = meta.label;
                                 }
-                                updateSubject(selectedSubject.id, patch);
+                                updateSubject(editingSubject.id, patch);
                               }}
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                                 on
@@ -964,7 +1281,7 @@ export function StudyPlannerPanel() {
                       undoes.
                     </HelperText>
 
-                    {selectedSubject.resources.map((r) => (
+                    {editingSubject.resources.map((r) => (
                       <div
                         key={r.id}
                         className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
@@ -977,7 +1294,7 @@ export function StudyPlannerPanel() {
                               placeholder="—"
                               value={r.title}
                               onChange={(e) =>
-                                updateResource(selectedSubject.id, r.id, {
+                                updateResource(editingSubject.id, r.id, {
                                   title: e.target.value,
                                 })
                               }
@@ -990,7 +1307,7 @@ export function StudyPlannerPanel() {
                               placeholder="—"
                               value={r.url ?? ""}
                               onChange={(e) =>
-                                updateResource(selectedSubject.id, r.id, {
+                                updateResource(editingSubject.id, r.id, {
                                   url: e.target.value || undefined,
                                 })
                               }
@@ -1003,7 +1320,7 @@ export function StudyPlannerPanel() {
                               placeholder="—"
                               aria-label={`Hours for ${r.title || "resource"}`}
                               onChange={(hours) =>
-                                updateResource(selectedSubject.id, r.id, {
+                                updateResource(editingSubject.id, r.id, {
                                   hours,
                                 })
                               }
@@ -1020,7 +1337,7 @@ export function StudyPlannerPanel() {
                               onChange={(e) => {
                                 const raw = e.target.value;
                                 updateResourcePriority(
-                                  selectedSubject.id,
+                                  editingSubject.id,
                                   r.id,
                                   raw === "" ? undefined : Number(raw),
                                 );
@@ -1043,7 +1360,7 @@ export function StudyPlannerPanel() {
                             type="button"
                             className={`${btnDangerClass} self-end`}
                             onClick={() =>
-                              removeResource(selectedSubject.id, r.id)
+                              removeResource(editingSubject.id, r.id)
                             }
                           >
                             Remove
@@ -1056,7 +1373,7 @@ export function StudyPlannerPanel() {
                       <button
                         type="button"
                         className={btnClass}
-                        onClick={() => addResource(selectedSubject.id)}
+                        onClick={() => addResource(editingSubject.id)}
                       >
                         Add resource
                       </button>
@@ -1072,7 +1389,7 @@ export function StudyPlannerPanel() {
                       </HelperText>
                     </div>
 
-                    {(selectedSubject.miscResources ?? []).map((m) => (
+                    {(editingSubject.miscResources ?? []).map((m) => (
                       <div
                         key={m.id}
                         className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
@@ -1085,7 +1402,7 @@ export function StudyPlannerPanel() {
                               placeholder="—"
                               value={m.title}
                               onChange={(e) =>
-                                updateMiscResource(selectedSubject.id, m.id, {
+                                updateMiscResource(editingSubject.id, m.id, {
                                   title: e.target.value,
                                 })
                               }
@@ -1098,7 +1415,7 @@ export function StudyPlannerPanel() {
                               placeholder="—"
                               value={m.url}
                               onChange={(e) =>
-                                updateMiscResource(selectedSubject.id, m.id, {
+                                updateMiscResource(editingSubject.id, m.id, {
                                   url: e.target.value,
                                 })
                               }
@@ -1125,7 +1442,7 @@ export function StudyPlannerPanel() {
                             type="button"
                             className={`${btnDangerClass} self-end`}
                             onClick={() =>
-                              removeMiscResource(selectedSubject.id, m.id)
+                              removeMiscResource(editingSubject.id, m.id)
                             }
                           >
                             Remove
@@ -1134,13 +1451,20 @@ export function StudyPlannerPanel() {
                       </div>
                     ))}
 
-                    <div className="mt-3">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <button
                         type="button"
                         className={btnClass}
-                        onClick={() => addMiscResource(selectedSubject.id)}
+                        onClick={() => addMiscResource(editingSubject.id)}
                       >
                         Add miscellaneous
+                      </button>
+                      <button
+                        type="button"
+                        className={btnDangerClass}
+                        onClick={() => removeSubject(editingSubject.id)}
+                      >
+                        Remove subject
                       </button>
                     </div>
                   </>
