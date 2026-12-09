@@ -1360,6 +1360,11 @@ export function StudyPlannerPanel() {
                                   <span className="font-medium">
                                     {r.title.trim() || "Untitled"}
                                   </span>
+                                  {r.dividable ? (
+                                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-900">
+                                      dividable
+                                    </span>
+                                  ) : null}
                                   {r.url ? (
                                     <a
                                       href={r.url}
@@ -1567,7 +1572,8 @@ export function StudyPlannerPanel() {
                       Only the title is required. Link, hours (`2.5h`, `2h
                       30m`, `150m`), and priority (1 = highest) are optional.
                       Claiming a taken rank shifts the rest down — Ctrl+Z
-                      undoes.
+                      undoes. Dividable lets Generate split a resource across
+                      days in 15m chunks (off by default).
                     </HelperText>
 
                     {editingSubject.resources.map((r) => (
@@ -1655,6 +1661,18 @@ export function StudyPlannerPanel() {
                             Remove
                           </button>
                         </div>
+                        <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm text-ink">
+                          <Checkbox
+                            checked={Boolean(r.dividable)}
+                            onCheckedChange={(checked) =>
+                              updateResource(editingSubject.id, r.id, {
+                                dividable: checked === true,
+                              })
+                            }
+                            aria-label={`Dividable for ${r.title || "resource"}`}
+                          />
+                          <span>Dividable across days</span>
+                        </label>
                       </div>
                     ))}
 

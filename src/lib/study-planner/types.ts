@@ -50,6 +50,8 @@ export interface Resource {
   url?: string
   hours?: number
   priority?: number
+  /** When true, Generate may split this resource across days in 15m chunks. */
+  dividable?: boolean
 }
 
 /** Reference links (textbook, syllabus, drive folder) — not scheduled. */

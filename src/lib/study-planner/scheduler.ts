@@ -82,6 +82,16 @@ interface WorkItem {
   priority: number
   examDate: string
   effectiveDeadline: string
+  /** Split across days only when true; otherwise must fit on one day. */
+  dividable: boolean
+}
+
+const CHUNK_MINUTES = 15
+
+/** Largest multiple of CHUNK_MINUTES that fits in `available` (0 if none). */
+function floorToChunk(available: number): number {
+  if (available < CHUNK_MINUTES) return 0
+  return Math.floor(available / CHUNK_MINUTES) * CHUNK_MINUTES
 }
 
 function effectiveDeadline(subject: Subject, settings: PlanSettings): string {
@@ -129,7 +139,8 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
         remainingMinutes: Math.round(hours * 60),
         priority: clamp(resource.priority ?? 3, 1, 5),
         examDate: subject.examDate,
-        effectiveDeadline: deadline
+        effectiveDeadline: deadline,
+        dividable: Boolean(resource.dividable)
       })
     }
   }
@@ -151,13 +162,6 @@ function activeResourceHeads(items: WorkItem[]): WorkItem[] {
     heads.push(item)
   }
   return heads
-}
-
-/** Place a chunk when it finishes the resource or is large enough to matter. */
-function canPlaceMinutes(mins: number, remainingOnItem: number): boolean {
-  if (mins <= 0) return false
-  if (mins === remainingOnItem) return true
-  return mins >= 15
 }
 
 function studyDays(plan: Plan, items: WorkItem[]): { days: string[]; truncated: boolean } {
@@ -316,8 +320,10 @@ function allocateDay(
   const subjectMinutes: Record<string, number> = {}
   /** Subjects that already hit the hard exam-day cap — never re-pick. */
   const hardFull = new Set<string>()
-  /** Subjects that cannot fit their next whole-resource chunk today. */
+  /** Subjects that cannot fit their next resource chunk today. */
   const noFitToday = new Set<string>()
+  /** Dividable resources that already got a partial chunk today — wait for tomorrow. */
+  const partialToday = new Set<string>()
 
   function cappedSubjectBudget(subjectId: string): number {
     const soft = subjectCapForDay(budget, subjectId, weightBySubject)
@@ -343,19 +349,49 @@ function allocateDay(
     subjectMinutes[item.subjectId] = (subjectMinutes[item.subjectId] ?? 0) + mins
   }
 
-  /** Schedule as much of one whole resource as fits — never chop by session size. */
-  function placeWholeResource(item: WorkItem, room: number, dayRemaining: number): boolean {
-    const mins = Math.min(item.remainingMinutes, dayRemaining, room)
-    if (!canPlaceMinutes(mins, item.remainingMinutes)) return false
-    // Don't leave an unusable stub (<15m) for another day (e.g. 178 + 2).
+  /**
+   * Non-dividable: entire remaining block must fit today, or skip.
+   * Dividable: one 15m-rounded chunk today; leftover continues on later days.
+   * Totals always sum to the original resource minutes.
+   */
+  function placeResource(item: WorkItem, room: number, dayRemaining: number): boolean {
+    const available = Math.min(dayRemaining, room)
+    if (available <= 0) return false
+
+    if (!item.dividable) {
+      if (item.remainingMinutes > available) return false
+      placeSession(item, item.remainingMinutes)
+      return true
+    }
+
+    if (partialToday.has(item.resourceId)) return false
+
+    // Finish today if everything fits (preserves exact total, even if not 15m).
+    if (item.remainingMinutes <= available) {
+      placeSession(item, item.remainingMinutes)
+      return true
+    }
+
+    let mins = floorToChunk(available)
+    if (mins < CHUNK_MINUTES) return false
+
+    // Avoid leaving a stub smaller than one chunk for another day.
     const leftover = item.remainingMinutes - mins
-    if (leftover > 0 && leftover < 15) return false
+    if (leftover > 0 && leftover < CHUNK_MINUTES) {
+      mins -= CHUNK_MINUTES
+      if (mins < CHUNK_MINUTES) return false
+    }
+
     placeSession(item, mins)
+    if (item.remainingMinutes > 0) {
+      partialToday.add(item.resourceId)
+      noFitToday.add(item.subjectId)
+    }
     return true
   }
 
   // Belt-and-suspenders: never spin forever even if caps misbehave.
-  const maxIters = Math.max(64, Math.ceil(budget / 15) * 4 + 16)
+  const maxIters = Math.max(64, Math.ceil(budget / CHUNK_MINUTES) * 4 + 16)
   let iters = 0
   const excludeToday = () => {
     const set = new Set(hardFull)
@@ -386,21 +422,21 @@ function allocateDay(
         const altAlready = subjectMinutes[alt.subjectId] ?? 0
         const altCap = cappedSubjectBudget(alt.subjectId)
         const altRoom = altCap - altAlready
-        if (placeWholeResource(alt, altRoom, remaining)) continue
+        if (placeResource(alt, altRoom, remaining)) continue
       }
       // Soft-capped with no soft-room alt: overflow to hard exam-day cap.
       const hardRoom = hard - already
-      if (!placeWholeResource(item, hardRoom, remaining)) {
+      if (!placeResource(item, hardRoom, remaining)) {
         hardFull.add(item.subjectId)
       }
       continue
     }
 
     const room = subjectCap - already
-    if (!placeWholeResource(item, room, remaining)) {
+    if (!placeResource(item, room, remaining)) {
       // Soft room too small — try hard exam-day overflow, else skip subject today.
       const hardRoom = hard - already
-      if (hardRoom > room && placeWholeResource(item, hardRoom, remaining)) {
+      if (hardRoom > room && placeResource(item, hardRoom, remaining)) {
         continue
       }
       noFitToday.add(item.subjectId)
