@@ -38,9 +38,23 @@ import {
 const DRAG_MOVE_THRESHOLD_PX = 3;
 const WEIGHT_SNAP = 0.05;
 
+const AXIS_MAX = 1;
+
 function snapWeight(n: number): number {
   if (!Number.isFinite(n) || n <= 0) return 0;
-  return Math.round(n / WEIGHT_SNAP) * WEIGHT_SNAP;
+  const snapped = Math.round(n / WEIGHT_SNAP) * WEIGHT_SNAP;
+  return Math.min(AXIS_MAX, Math.max(0, snapped));
+}
+
+function datesBetween(all: string[], a: string, b: string): string[] {
+  const i = all.indexOf(a);
+  const j = all.indexOf(b);
+  if (i < 0 && j < 0) return [];
+  if (i < 0) return [b];
+  if (j < 0) return [a];
+  const lo = Math.min(i, j);
+  const hi = Math.max(i, j);
+  return all.slice(lo, hi + 1);
 }
 
 function clientToSvg(
@@ -207,38 +221,15 @@ export function EffortBalancer({
     return map;
   }, [plan.generatedSchedule]);
 
-  const dragSubjectId = dragRef.current?.subjectId ?? selectedSubjectId;
-
-  const maxWeight = useMemo(() => {
-    let max = 1;
-    for (const date of dates) {
-      for (const subject of plan.subjects) {
-        let w = subjectWeightOnDay(curves, subject.id, date);
-        if (
-          dragWeights &&
-          dragSubjectId === subject.id &&
-          dragWeights[date] != null
-        ) {
-          w = dragWeights[date];
-        }
-        if (w > max) max = w;
-      }
-    }
-    return max;
-  }, [curves, dates, plan.subjects, dragWeights, dragSubjectId]);
-
   const chartH = 220;
   const padL = 36;
   const padR = 12;
   const padT = 16;
   const padB = 36;
-  /** Keep each day wide enough to select/drag; longer horizons scroll. */
-  const PX_PER_DAY = 36;
+  /** Fixed day pitch so the chart stays zoomed in and scrolls. */
+  const PX_PER_DAY = 88;
   const plotH = chartH - padT - padB;
-  const plotW = Math.max(
-    720 - padL - padR,
-    Math.max(dates.length - 1, 1) * PX_PER_DAY,
-  );
+  const plotW = Math.max(dates.length - 1, 1) * PX_PER_DAY;
   const chartW = padL + padR + plotW;
 
   function xForIndex(i: number): number {
@@ -247,7 +238,7 @@ export function EffortBalancer({
   }
 
   function yForWeight(w: number): number {
-    const t = maxWeight > 0 ? w / maxWeight : 0;
+    const t = Math.min(AXIS_MAX, Math.max(0, w)) / AXIS_MAX;
     return padT + plotH - t * plotH;
   }
 
@@ -287,18 +278,28 @@ export function EffortBalancer({
     e.preventDefault();
     e.stopPropagation();
 
+    // Only the selected subject is interactive; dots never switch subjects.
+    if (subjectId !== selectedSubjectId) return;
+
     const svg = svgRef.current;
     if (!svg) return;
 
-    const sameSubject = selectedSubjectId === subjectId;
-    setSelectedSubjectId(subjectId);
-
     if (e.shiftKey) {
+      const anchor =
+        selectedDate ??
+        selectedDates[selectedDates.length - 1] ??
+        date;
+      const range = datesBetween(dates, anchor, date);
+      setSelectedDates(range);
+      selectDate(date, subjectId);
+      return;
+    }
+
+    if (e.ctrlKey || e.metaKey) {
       setSelectedDates((prev) => {
-        const base = sameSubject ? prev : [];
-        const next = base.includes(date)
-          ? base.filter((d) => d !== date)
-          : [...base, date].sort();
+        const next = prev.includes(date)
+          ? prev.filter((d) => d !== date)
+          : [...prev, date].sort();
         return next;
       });
       selectDate(date, subjectId);
@@ -306,10 +307,10 @@ export function EffortBalancer({
     }
 
     const group =
-      sameSubject && selectedDates.includes(date) && selectedDates.length > 0
+      selectedDates.includes(date) && selectedDates.length > 0
         ? selectedDates
         : [date];
-    if (!sameSubject || !selectedDates.includes(date)) {
+    if (!selectedDates.includes(date)) {
       setSelectedDates([date]);
     }
     selectDate(date, subjectId);
@@ -325,7 +326,7 @@ export function EffortBalancer({
       dates: group,
       originWeights,
       startSvgY: y,
-      scaleMax: Math.max(maxWeight, 1),
+      scaleMax: AXIS_MAX,
       pointerId: e.pointerId,
       moved: false,
     };
@@ -409,8 +410,15 @@ export function EffortBalancer({
     if (!selectedDate || !selectedSubjectId) return;
     const n = Number(weightDraft);
     if (!Number.isFinite(n) || n < 0) return;
+    const weight = Math.min(AXIS_MAX, Math.max(0, n));
+    setWeightDraft(String(weight));
     onChange({
-      effortCurves: setKeyframe(curves, selectedSubjectId, selectedDate, n),
+      effortCurves: setKeyframe(
+        curves,
+        selectedSubjectId,
+        selectedDate,
+        weight,
+      ),
     });
   }
 
@@ -500,11 +508,11 @@ export function EffortBalancer({
         </h2>
         <HelperText className="mt-1 text-sm text-muted-foreground">
           Relative effort over dates drives how Generate splits each day —
-          together with resource priority, this is the main input. Drag a
-          day&apos;s dot up or down the scale to set weight; Shift-click
-          several dots, then drag any of them to move the group together.
-          Click a date column to lock a manual window. Weight 0 skips that
-          subject until it rises again.
+          together with resource priority, this is the main input. Select a
+          subject above, then drag its dots (0–1). Shift-click selects a
+          range; Ctrl/Cmd-click toggles individual days, then drag any
+          selected dot to move the group. Click a date column to lock a
+          manual window. Weight 0 skips that subject until it rises again.
         </HelperText>
       </div>
 
@@ -600,7 +608,7 @@ export function EffortBalancer({
                       fontSize={10}
                       opacity={0.45}
                     >
-                      {Math.round(maxWeight * t * 10) / 10}
+                      {t}
                     </text>
                   </g>
                 );
@@ -715,11 +723,13 @@ export function EffortBalancer({
                             selectedSubjectId && !active ? 0.35 : 1
                           }
                           className={
-                            active ? "cursor-ns-resize" : "cursor-pointer"
+                            active ? "cursor-ns-resize" : "pointer-events-none"
                           }
                           style={{ touchAction: "none" }}
-                          onPointerDown={(e) =>
-                            beginDotPointer(e, subject.id, date)
+                          onPointerDown={
+                            active
+                              ? (e) => beginDotPointer(e, subject.id, date)
+                              : undefined
                           }
                           onClick={(e) => {
                             // Selection handled in pointerdown; keep click
@@ -731,8 +741,8 @@ export function EffortBalancer({
                             {subject.name}: {Math.round(w * 100) / 100} on{" "}
                             {formatShort(date)}
                             {active
-                              ? " — drag to set; Shift-click to multi-select"
-                              : ""}
+                              ? " — drag to set; Shift-click range; Ctrl/Cmd-click toggle"
+                              : " — select this subject above to edit"}
                           </title>
                         </circle>
                       );
@@ -921,8 +931,8 @@ export function EffortBalancer({
                 </h3>
                 <HelperText className="mt-1 text-sm text-muted-foreground">
                   Dragging a day dot (or setting weight here) writes a keyframe
-                  for that date. Values are relative — 2 vs 1 means twice the
-                  share that day.
+                  for that date. Values are relative on a 0–1 scale — 1 vs 0.5
+                  means twice the share that day.
                 </HelperText>
                 <div className="mt-3">
                   <label className={labelClass}>
@@ -939,7 +949,8 @@ export function EffortBalancer({
                     className={fieldClass}
                     type="number"
                     min={0}
-                    step={0.1}
+                    max={AXIS_MAX}
+                    step={0.05}
                     value={weightDraft}
                     onChange={(e) => setWeightDraft(e.target.value)}
                     disabled={!selectedSubjectId}
@@ -964,7 +975,7 @@ export function EffortBalancer({
                   </button>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {[0, 0.5, 1, 1.5, 2, 3].map((w) => (
+                  {[0, 0.25, 0.5, 0.75, 1].map((w) => (
                     <button
                       key={w}
                       type="button"
