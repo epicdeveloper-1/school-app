@@ -184,6 +184,7 @@ export function EffortBalancer({
   const dates = useMemo(() => planDateRange(plan), [plan]);
   const curves = plan.effortCurves ?? [];
   const svgRef = useRef<SVGSVGElement>(null);
+  const chartScrollRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DotDragState | null>(null);
   const dragWeightsRef = useRef<Record<string, number> | null>(null);
 
@@ -198,6 +199,7 @@ export function EffortBalancer({
   );
   const [dragging, setDragging] = useState(false);
   const [calendarEvents, setCalendarEvents] = useState<DueEvent[]>([]);
+  const [viewportW, setViewportW] = useState(640);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,6 +210,19 @@ export function EffortBalancer({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    const el = chartScrollRef.current;
+    if (!el) return;
+    const update = () => {
+      // p-3 = 12px each side
+      setViewportW(Math.max(240, el.clientWidth - 24));
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [plan.subjects.length]);
 
   const scheduledByDay = useMemo(() => {
     const map = new Map<string, Map<string, number>>();
@@ -226,9 +241,13 @@ export function EffortBalancer({
   const padR = 12;
   const padT = 16;
   const padB = 36;
-  /** Fixed day pitch so the chart stays zoomed in and scrolls. */
-  const PX_PER_DAY = 88;
+  /** ~6 days visible in the viewport; scroll for the rest. */
+  const VISIBLE_DAYS = 6;
   const plotH = chartH - padT - padB;
+  const PX_PER_DAY = Math.max(
+    56,
+    (viewportW - padL - padR) / Math.max(VISIBLE_DAYS - 1, 1),
+  );
   const plotW = Math.max(dates.length - 1, 1) * PX_PER_DAY;
   const chartW = padL + padR + plotW;
 
@@ -572,7 +591,10 @@ export function EffortBalancer({
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-border/70 bg-white/80 p-3">
+          <div
+            ref={chartScrollRef}
+            className="overflow-x-auto rounded-xl border border-border/70 bg-white/80 p-3"
+          >
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartW} ${chartH}`}
