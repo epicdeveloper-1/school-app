@@ -40,9 +40,20 @@ function weekDateSet(weekOf: string): Set<string> {
   return dates;
 }
 
-function sessionText(session: ScheduleSession): string {
+function sessionText(session: ScheduleSession, hasCourseTag: boolean): string {
   const review = session.isReview ? " (review)" : "";
-  return `${session.subjectName}: ${session.title}${review}`;
+  let title = session.title.trim();
+  // Tag chip already shows the course — don't repeat "AMATH 250: …".
+  if (hasCourseTag) {
+    const name = session.subjectName.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (name) {
+      title = title
+        .replace(new RegExp(`^${name}\\s*[:\\-|]?\\s*`, "i"), "")
+        .trim();
+    }
+    return `${title || session.title.trim()}${review}`;
+  }
+  return `${session.subjectName}: ${title}${review}`;
 }
 
 function tagsForSession(plan: Plan, session: ScheduleSession): BoxTag[] {
@@ -72,10 +83,12 @@ export function overlayStudySessionsForWeek(
       const dayKey = dayKeyForIso(day.date);
       for (const session of day.sessions) {
         if (!session.id) continue;
+        const tags = tagsForSession(plan, session);
+        const hasCourseTag = tags.some((id) => id !== "optional");
         result[dayKey].push({
           id: session.id,
-          text: sessionText(session),
-          tags: tagsForSession(plan, session),
+          text: sessionText(session, hasCourseTag),
+          tags,
           done: Boolean(session.done),
           planId: plan.id,
           planName: plan.name,
