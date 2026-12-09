@@ -13,6 +13,7 @@ import {
 import { useTags } from "@/components/tags-provider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { boxTagMeta } from "@/lib/box-tags";
+import { SubBoxList } from "@/components/sub-box-list";
 import {
   studyPlannerApi,
   subscribeStudyPlanner,
@@ -33,11 +34,13 @@ import {
   type PlanSettings,
   type PlanSummary,
   type Resource,
+  type ResourceSubBox,
   type ScheduleSession,
   type Subject,
   type SubjectEffortCurve,
   type Weekday,
 } from "@/lib/study-planner/types";
+import type { SubBox } from "@/lib/sub-boxes";
 import {
   formatClockTime,
   formatDuration,
@@ -788,6 +791,8 @@ export function StudyPlannerPanel() {
     }
     const current = planRef.current;
     if (!current) return;
+    const resourceSubboxes = { ...(current.resourceSubboxes ?? {}) };
+    delete resourceSubboxes[resourceId];
     const next = {
       ...current,
       subjects: current.subjects.map((s) =>
@@ -798,8 +803,36 @@ export function StudyPlannerPanel() {
             }
           : s,
       ),
+      resourceSubboxes:
+        Object.keys(resourceSubboxes).length > 0
+          ? resourceSubboxes
+          : undefined,
     };
     persist(next);
+  }
+
+  function setSessionResourceSubboxes(
+    resourceId: string,
+    next: ResourceSubBox[],
+  ) {
+    const current = planRef.current;
+    if (!current || !resourceId) return;
+    const map = { ...(current.resourceSubboxes ?? {}) };
+    if (next.length === 0) delete map[resourceId];
+    else map[resourceId] = next;
+    const resourceSubboxes =
+      Object.keys(map).length > 0 ? map : undefined;
+    // Optimistic UI; dedicated API is source of truth (survives Generate).
+    setPlanState({
+      ...current,
+      resourceSubboxes,
+      updatedAt: new Date().toISOString(),
+    });
+    void studyPlannerApi.setResourceSubboxes(
+      current.id,
+      resourceId,
+      next,
+    );
   }
 
   function addMiscResource(subjectId: string) {
@@ -940,8 +973,12 @@ export function StudyPlannerPanel() {
       setStatus("Saving plan…");
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       const base = result.plan ?? planRef.current!;
+      // Re-read so board-added resource sub-boxes survive Generate.
+      const fresh = await studyPlannerApi.getPlan(base.id);
       persist({
         ...base,
+        resourceSubboxes:
+          fresh?.resourceSubboxes ?? base.resourceSubboxes,
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
@@ -1126,47 +1163,62 @@ export function StudyPlannerPanel() {
   function sessionBody(session: ScheduleSession) {
     const color = subjectColorById.get(session.subjectId);
     const done = Boolean(session.done);
+    const subs = (plan?.resourceSubboxes?.[session.resourceId] ??
+      []) as SubBox[];
     return (
-      <div className="flex items-start justify-between gap-3 py-2 text-sm">
-        <div className="flex min-w-0 items-start gap-2">
-          <Checkbox
-            checked={done}
-            onCheckedChange={() => toggleSessionDone(session.id)}
-            className="mt-0.5"
-            aria-label={`Mark ${session.subjectName}: ${session.title} complete`}
-          />
-          <div
-            className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${
-              done ? "text-muted-foreground line-through" : "text-ink"
-            }`}
-          >
-            <strong style={!done && color ? { color } : undefined}>
-              {session.subjectName}
-            </strong>
-            <span aria-hidden>·</span>
-            <span>{session.title}</span>
-            {session.isReview && (
-              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 no-underline">
-                review
-              </span>
-            )}
-            {session.url && (
-              <a
-                href={session.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open link"
-                title="Open link"
-                className="inline-flex shrink-0 text-seafoam no-underline hover:opacity-80"
-              >
-                <ExternalLink className="size-3.5" />
-              </a>
-            )}
+      <div className="py-2 text-sm">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2">
+            <Checkbox
+              checked={done}
+              onCheckedChange={() => toggleSessionDone(session.id)}
+              className="mt-0.5"
+              aria-label={`Mark ${session.subjectName}: ${session.title} complete`}
+            />
+            <div
+              className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${
+                done ? "text-muted-foreground line-through" : "text-ink"
+              }`}
+            >
+              <strong style={!done && color ? { color } : undefined}>
+                {session.subjectName}
+              </strong>
+              <span aria-hidden>·</span>
+              <span>{session.title}</span>
+              {session.isReview && (
+                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 no-underline">
+                  review
+                </span>
+              )}
+              {session.url && (
+                <a
+                  href={session.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open link"
+                  title="Open link"
+                  className="inline-flex shrink-0 text-seafoam no-underline hover:opacity-80"
+                >
+                  <ExternalLink className="size-3.5" />
+                </a>
+              )}
+            </div>
           </div>
+          <span className="shrink-0 text-muted-foreground">
+            {formatDuration(session.minutes)}
+          </span>
         </div>
-        <span className="shrink-0 text-muted-foreground">
-          {formatDuration(session.minutes)}
-        </span>
+        {subs.length > 0 ? (
+          <div className="mt-1.5 ml-7 border-l border-seafoam/40 pl-2.5">
+            <SubBoxList
+              listKey={`study:${plan?.id ?? ""}:${session.resourceId}:${session.id}`}
+              items={subs}
+              onChange={(next) =>
+                setSessionResourceSubboxes(session.resourceId, next)
+              }
+            />
+          </div>
+        ) : null}
       </div>
     );
   }

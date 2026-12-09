@@ -1,3 +1,4 @@
+import { normalizeSubBoxMap } from '@/lib/sub-boxes'
 import { parseClockTime } from '@/lib/task-time'
 import {
   SETTINGS_FALLBACKS,
@@ -435,6 +436,7 @@ export function migratePlanFields(plan: Plan): Plan {
   }))
   const dayAvailability = plan.dayAvailability ?? {}
   let effortCurves = plan.effortCurves ?? []
+  const resourceSubboxes = normalizeSubBoxMap(plan.resourceSubboxes)
   const withSettings: Plan = {
     ...plan,
     settings,
@@ -442,6 +444,11 @@ export function migratePlanFields(plan: Plan): Plan {
     dayAvailability,
     effortCurves,
     showOnBoard: Boolean(plan.showOnBoard)
+  }
+  if (resourceSubboxes) {
+    withSettings.resourceSubboxes = resourceSubboxes
+  } else {
+    delete withSettings.resourceSubboxes
   }
   effortCurves = syncEffortCurves(withSettings)
   return ensureScheduleSessionIds({

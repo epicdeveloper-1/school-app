@@ -6,6 +6,7 @@ import { applyCalendarAvailability } from "@/lib/study-planner/calendar-availabi
 import { migratePlanFields } from "@/lib/study-planner/effort";
 import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
 import { generateSchedule } from "@/lib/study-planner/scheduler";
+import { normalizeSubBoxList } from "@/lib/sub-boxes";
 import {
   DEFAULT_SETTINGS,
   createId,
@@ -13,6 +14,7 @@ import {
   type GenerateResult,
   type Plan,
   type PlanSummary,
+  type ResourceSubBox,
 } from "@/lib/study-planner/types";
 
 /** Keep in sync with SYNC_STORAGE_KEYS. */
@@ -45,6 +47,15 @@ export type StudyPlannerApi = {
   listAllPlans: () => Promise<Plan[]>;
   setShowOnBoard: (planId: string, show: boolean) => Promise<Plan | null>;
   toggleSessionDone: (planId: string, sessionId: string) => Promise<boolean>;
+  /**
+   * Nested board sub-boxes for a resource. Survives Generate; not in the
+   * resource list.
+   */
+  setResourceSubboxes: (
+    planId: string,
+    resourceId: string,
+    next: ResourceSubBox[],
+  ) => Promise<boolean>;
 };
 
 const listeners = new Set<() => void>();
@@ -198,6 +209,17 @@ export function peekStudyPlans(): Plan[] {
   return Object.values(memoryStore.plans).map(normalizePlan);
 }
 
+/** Resource-keyed sub-boxes for a study plan (empty if unknown). */
+export function peekResourceSubboxes(
+  planId: string,
+  resourceId: string,
+): ResourceSubBox[] {
+  if (!planId || !resourceId || !memoryStore) return [];
+  const plan = memoryStore.plans[planId];
+  if (!plan) return [];
+  return normalizePlan(plan).resourceSubboxes?.[resourceId] ?? [];
+}
+
 export const studyPlannerApi: StudyPlannerApi = {
   async listPlans() {
     const store = await loadStore();
@@ -251,12 +273,30 @@ export const studyPlannerApi: StudyPlannerApi = {
 
   async savePlan(plan) {
     const now = new Date().toISOString();
+    const store = await loadStore();
+    const existing = store.plans[plan.id];
+    const incoming = normalizePlan(plan);
+    // Board writes sub-boxes via setResourceSubboxes. A stale planner panel
+    // save that omitted the field must not wipe them. Explicit `{}` clears.
+    const prevSubs = existing
+      ? normalizePlan(existing).resourceSubboxes
+      : undefined;
+    const hasOwnSubs = Object.prototype.hasOwnProperty.call(
+      plan,
+      "resourceSubboxes",
+    );
+    const resourceSubboxes = !hasOwnSubs
+      ? prevSubs
+      : incoming.resourceSubboxes &&
+          Object.keys(incoming.resourceSubboxes).length > 0
+        ? incoming.resourceSubboxes
+        : undefined;
     const toSave: Plan = {
-      ...normalizePlan(plan),
+      ...incoming,
+      resourceSubboxes,
       updatedAt: now,
       createdAt: plan.createdAt || now,
     };
-    const store = await loadStore();
     store.plans[toSave.id] = toSave;
     await saveStore(store);
     return toSave;
@@ -297,6 +337,26 @@ export const studyPlannerApi: StudyPlannerApi = {
     store.plans[planId] = next;
     await saveStore(store);
     return patched.nextDone;
+  },
+
+  async setResourceSubboxes(planId, resourceId, next) {
+    if (!planId || !resourceId) return false;
+    const store = await loadStore();
+    const existing = store.plans[planId];
+    if (!existing) return false;
+    const plan = normalizePlan(existing);
+    const cleaned = normalizeSubBoxList(next) as ResourceSubBox[];
+    const map = { ...(plan.resourceSubboxes ?? {}) };
+    if (cleaned.length === 0) delete map[resourceId];
+    else map[resourceId] = cleaned;
+    const updated: Plan = {
+      ...plan,
+      resourceSubboxes: Object.keys(map).length > 0 ? map : undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    store.plans[planId] = updated;
+    await saveStore(store);
+    return true;
   },
 
   async generateRules(plan, onProgress) {

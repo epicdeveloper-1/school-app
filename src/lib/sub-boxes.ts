@@ -2,6 +2,8 @@ export type SubBox = {
   id: string;
   text: string;
   done: boolean;
+  /** Estimated duration in minutes for sprint / day timing. */
+  estimateMinutes?: number;
 };
 
 export function normalizeSubBoxList(raw: unknown): SubBox[] {
@@ -11,10 +13,17 @@ export function normalizeSubBoxList(raw: unknown): SubBox[] {
     if (!item || typeof item !== "object") continue;
     const value = item as Partial<SubBox>;
     if (typeof value.id !== "string" || value.id.length === 0) continue;
+    const estimate =
+      typeof value.estimateMinutes === "number" &&
+      Number.isFinite(value.estimateMinutes) &&
+      value.estimateMinutes > 0
+        ? Math.round(value.estimateMinutes)
+        : undefined;
     out.push({
       id: value.id,
       text: typeof value.text === "string" ? value.text : "",
       done: Boolean(value.done),
+      ...(estimate ? { estimateMinutes: estimate } : {}),
     });
   }
   return out;

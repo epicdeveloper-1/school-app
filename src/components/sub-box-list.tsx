@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { BoxText } from "@/components/box-text";
+import { TaskEstimateInput } from "@/components/day-timing";
 import { handleTaskLinkKey } from "@/components/task-link-key";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -174,6 +175,19 @@ export function SubBoxList({
     );
   }
 
+  function setEstimate(id: string, minutes: number | undefined) {
+    onChangeRef.current(
+      itemsRef.current.map((item) => {
+        if (item.id !== id) return item;
+        if (minutes && minutes > 0) {
+          return { ...item, estimateMinutes: minutes };
+        }
+        const { estimateMinutes: _drop, ...rest } = item;
+        return rest;
+      }),
+    );
+  }
+
   function remove(id: string) {
     onChangeRef.current(itemsRef.current.filter((item) => item.id !== id));
     if (editingIdRef.current === id) {
@@ -294,6 +308,11 @@ export function SubBoxList({
                 )}
               </div>
             )}
+            <TaskEstimateInput
+              minutes={sub.estimateMinutes}
+              dimmed={sub.done}
+              onChange={(minutes) => setEstimate(sub.id, minutes)}
+            />
             <button
               type="button"
               onClick={() => remove(sub.id)}

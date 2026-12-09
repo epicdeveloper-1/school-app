@@ -39,8 +39,15 @@ import {
 import { BoxText } from "@/components/box-text";
 import { HelperText } from "@/components/helper-text";
 import { openLinkPopover } from "@/components/link-url-popover";
+import {
+  SprintPicker,
+  SprintStartButton,
+  SprintTimerPanel,
+  type SprintCandidate,
+} from "@/components/sprint-timer";
 import { SubBoxList, SubBoxToggle } from "@/components/sub-box-list";
 import { handleTaskLinkKey } from "@/components/task-link-key";
+import type { SprintSplit } from "@/lib/sprint";
 import {
   BoxTag,
   compareBoardBoxes,
@@ -141,6 +148,7 @@ import {
   type StudyBoardBox,
 } from "@/lib/study-planner/board-overlay";
 import {
+  peekResourceSubboxes,
   peekStudyPlans,
   studyPlannerApi,
   subscribeStudyPlanner,
@@ -921,6 +929,12 @@ export function WeeklyStrategyBoard() {
 
   const [thisWeekOpen, setThisWeekOpen] = useState(false);
   const [missedOpen, setMissedOpen] = useState(false);
+  const [sprintPickDay, setSprintPickDay] = useState<DayKey | null>(null);
+  const [sprintRun, setSprintRun] = useState<{
+    day: DayKey;
+    title: string;
+    splits: SprintSplit[];
+  } | null>(null);
   useEffect(() => {
     let cancelled = false;
 
@@ -1482,7 +1496,50 @@ export function WeeklyStrategyBoard() {
   const weekOf = plan.weekOf;
   const csWeek = csWeekNumberForBoardWeek(weekOf);
 
+  const studyResourceSubs = (
+    planId: string,
+    resourceId: string,
+  ): SubBox[] => {
+    const fromState =
+      studyPlans.find((p) => p.id === planId)?.resourceSubboxes?.[
+        resourceId
+      ] ?? null;
+    if (fromState) return fromState;
+    return peekResourceSubboxes(planId, resourceId);
+  };
+
+  const patchStudyResourceSubs = (
+    planId: string,
+    resourceId: string,
+    next: SubBox[],
+  ) => {
+    setStudyPlans((plans) =>
+      plans.map((p) => {
+        if (p.id !== planId) return p;
+        const map = { ...(p.resourceSubboxes ?? {}) };
+        if (next.length === 0) delete map[resourceId];
+        else map[resourceId] = next;
+        return {
+          ...p,
+          resourceSubboxes: Object.keys(map).length > 0 ? map : undefined,
+        };
+      }),
+    );
+    void studyPlannerApi.setResourceSubboxes(planId, resourceId, next);
+  };
+
   const subboxesFor = (row: DayBoardRow, explicitWeek?: string): SubBox[] => {
+    if (row.kind === "study") {
+      const fromResource = studyResourceSubs(
+        row.item.planId,
+        row.item.resourceId,
+      );
+      if (fromResource.length > 0) return fromResource;
+      // Legacy: older session-keyed entries on the week plan.
+      const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
+      const source = week === weekOf ? plan : planForWeek(week);
+      return source.subboxes?.[boardRowId(row)] ?? [];
+    }
     const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
     const source = week === weekOf ? plan : planForWeek(week);
     return source.subboxes?.[boardRowId(row)] ?? [];
@@ -1494,6 +1551,22 @@ export function WeeklyStrategyBoard() {
     next: SubBox[],
     explicitWeek?: string,
   ) {
+    if (row.kind === "study") {
+      const sessionId = boardRowId(row);
+      // Drop any legacy session-keyed copy so Generate can't resurrect stale data.
+      const writeWeek = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
+      patchWeekPlan(writeWeek, (prev) => {
+        if (!prev.subboxes?.[sessionId]) return prev;
+        const map = { ...prev.subboxes };
+        delete map[sessionId];
+        return {
+          ...prev,
+          subboxes: Object.keys(map).length > 0 ? map : undefined,
+        };
+      });
+      patchStudyResourceSubs(row.item.planId, row.item.resourceId, next);
+      return;
+    }
     const writeWeek = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
     const id = boardRowId(row);
     patchWeekPlan(writeWeek, (prev) => {
@@ -1507,8 +1580,21 @@ export function WeeklyStrategyBoard() {
     });
   }
 
-  function addSubBox(week: string, rowId: string, text = "") {
+  function addSubBox(week: string, rowId: string, text = "", row?: DayBoardRow) {
     const sub: SubBox = { id: createId(), text, done: false };
+    if (row?.kind === "study") {
+      const existing = studyResourceSubs(
+        row.item.planId,
+        row.item.resourceId,
+      );
+      patchStudyResourceSubs(row.item.planId, row.item.resourceId, [
+        ...existing,
+        sub,
+      ]);
+      setOpenSubs((cur) => ({ ...cur, [rowId]: true }));
+      setSubFocus({ rowId, editId: text ? undefined : sub.id });
+      return;
+    }
     patchWeekPlan(week, (prev) => ({
       ...prev,
       subboxes: {
@@ -1537,7 +1623,7 @@ export function WeeklyStrategyBoard() {
       addTask(day);
       return;
     }
-    addSubBox(weekOf, boardRowId(parent), resolved.text.trim());
+    addSubBox(weekOf, boardRowId(parent), resolved.text.trim(), parent);
     setDrafts((current) => ({ ...current, [day]: "" }));
     timeChipUndoRef.current = null;
     durationChipUndoRef.current = null;
@@ -2318,6 +2404,63 @@ export function WeeklyStrategyBoard() {
     }
   }
 
+  function sprintCandidatesForDay(day: DayKey): SprintCandidate[] {
+    const rows = sortedDayRows(day);
+    const out: SprintCandidate[] = [];
+    for (const row of rows) {
+      const rowId = boardRowId(row);
+      const label = boardRowLabel(row);
+      const done = rowSortKey(row, csWeek).done;
+      const subs = subboxesFor(row);
+      if (subs.length > 0) {
+        for (const sub of subs) {
+          out.push({
+            id: `${rowId}:${sub.id}`,
+            label: visibleTaskText(sub.text) || "Sub-box",
+            estimateMinutes: sub.estimateMinutes,
+            rowId,
+            subId: sub.id,
+            groupLabel: visibleTaskText(label) || label,
+            done: sub.done,
+          });
+        }
+      } else {
+        out.push({
+          id: rowId,
+          label: visibleTaskText(label) || label,
+          estimateMinutes: estimateMinutesFor(row) ?? undefined,
+          rowId,
+          done,
+        });
+      }
+    }
+    return out;
+  }
+
+  function completeSprintSplit(day: DayKey, split: SprintSplit) {
+    const rows = sortedDayRows(day);
+    const row = rows.find((r) => boardRowId(r) === split.rowId);
+    if (!row) return;
+    if (split.subId) {
+      const subs = subboxesFor(row);
+      const next = subs.map((sub) =>
+        sub.id === split.subId ? { ...sub, done: true } : sub,
+      );
+      setRowSubboxes(row, day, next);
+      if (
+        next.length > 0 &&
+        next.every((sub) => sub.done) &&
+        !rowSortKey(row, csWeek).done
+      ) {
+        toggleBoardRow(day, row);
+      }
+      return;
+    }
+    if (!rowSortKey(row, csWeek).done) {
+      toggleBoardRow(day, row);
+    }
+  }
+
   function removeReminderPin(day: DayKey, reminderId: string) {
     updatePlan((prev) => {
       const list = (prev.pinnedReminders?.[day] ?? []).filter(
@@ -2569,6 +2712,10 @@ export function WeeklyStrategyBoard() {
                       onBreakMinutesChange={(value) =>
                         updateDayTiming(day.key, { breakMinutes: value })
                       }
+                    />
+                    <SprintStartButton
+                      disabled={!hasAny || Boolean(sprintRun)}
+                      onClick={() => setSprintPickDay(day.key)}
                     />
                     <span className="text-xs text-muted-foreground">
                       {doneCount}/{totalCount}
@@ -3118,7 +3265,7 @@ export function WeeklyStrategyBoard() {
                                         editingTask.sourceWeekOf ?? weekOf;
                                       const id = editingTask.id;
                                       commitEditTask();
-                                      addSubBox(week, id, "");
+                                      addSubBox(week, id, "", row);
                                       return;
                                     }
                                     if (e.key === "Enter") {
@@ -3390,7 +3537,7 @@ export function WeeklyStrategyBoard() {
                                     const week = editingTask.sourceWeekOf ?? weekOf;
                                     const id = editingTask.id;
                                     commitEditTask();
-                                    addSubBox(week, id, "");
+                                    addSubBox(week, id, "", row);
                                     return;
                                   }
                                   if (e.key === "Enter") {
@@ -3871,7 +4018,7 @@ export function WeeklyStrategyBoard() {
             setRowTags(menuRow, boxMenu.viewDay, tags, boxMenu.viewWeek)
           }
           onAddSubBox={() =>
-            addSubBox(boxMenu.viewWeek, boardRowId(menuRow), "")
+            addSubBox(boxMenu.viewWeek, boardRowId(menuRow), "", menuRow)
           }
           onAddLink={
             canLinkBoardRow(menuRow)
@@ -3880,6 +4027,39 @@ export function WeeklyStrategyBoard() {
               : undefined
           }
           onClose={closeBoxMenu}
+        />
+      ) : null}
+      {sprintPickDay ? (
+        <SprintPicker
+          title={`${DAYS.find((d) => d.key === sprintPickDay)?.label ?? "Day"} sprint`}
+          candidates={sprintCandidatesForDay(sprintPickDay)}
+          onCancel={() => setSprintPickDay(null)}
+          onStart={(splits) => {
+            const day = sprintPickDay;
+            setSprintPickDay(null);
+            setOpenSubs((cur) => {
+              const next = { ...cur };
+              for (const split of splits) {
+                if (split.subId) next[split.rowId] = true;
+              }
+              return next;
+            });
+            setSprintRun({
+              day,
+              title: `${DAYS.find((d) => d.key === day)?.label ?? "Day"} sprint`,
+              splits,
+            });
+          }}
+        />
+      ) : null}
+      {sprintRun ? (
+        <SprintTimerPanel
+          title={sprintRun.title}
+          splits={sprintRun.splits}
+          onCompleteSplit={(split) =>
+            completeSprintSplit(sprintRun.day, split)
+          }
+          onClose={() => setSprintRun(null)}
         />
       ) : null}
     </div>

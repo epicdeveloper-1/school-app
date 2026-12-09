@@ -101,6 +101,18 @@ export interface GeneratedSchedule {
   aiWarning?: string
 }
 
+/**
+ * Board-style nested checklist under a scheduled resource.
+ * Kept on the Plan (not on Resource) so the resource list stays unchanged,
+ * but keyed by Resource.id so regenerating sessions does not wipe them.
+ */
+export type ResourceSubBox = {
+  id: string
+  text: string
+  done: boolean
+  estimateMinutes?: number
+}
+
 export interface Plan {
   id: string
   name: string
@@ -116,6 +128,11 @@ export interface Plan {
    * the weekly strategy board. Toggle off to remove without deleting the plan.
    */
   showOnBoard?: boolean
+  /**
+   * Nested board sub-boxes keyed by Resource.id. Survives Generate.
+   * Not part of the resource list UI.
+   */
+  resourceSubboxes?: Record<string, ResourceSubBox[]>
   createdAt: string
   updatedAt: string
 }

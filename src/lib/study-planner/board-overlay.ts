@@ -14,6 +14,8 @@ export type StudyBoardBox = {
   planId: string;
   planName: string;
   sessionId: string;
+  /** Stable across Generate — used for resource-keyed sub-boxes. */
+  resourceId: string;
   date: string;
   estimateMinutes: number;
   url?: string;
@@ -93,6 +95,7 @@ export function overlayStudySessionsForWeek(
           planId: plan.id,
           planName: plan.name,
           sessionId: session.id,
+          resourceId: session.resourceId,
           date: day.date,
           estimateMinutes: session.minutes,
           ...(session.url ? { url: session.url } : {}),
