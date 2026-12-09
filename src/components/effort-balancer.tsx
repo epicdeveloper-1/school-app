@@ -236,7 +236,7 @@ export function EffortBalancer({
     return map;
   }, [plan.generatedSchedule]);
 
-  const chartH = 220;
+  const chartH = 440;
   const padL = 36;
   const padR = 12;
   const padT = 16;
