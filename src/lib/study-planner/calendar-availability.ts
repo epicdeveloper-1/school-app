@@ -1,0 +1,204 @@
+import {
+  eventsForDate,
+  type DueEvent,
+  type DueEventInstance
+} from '@/lib/due-events'
+import { parseClockTime } from '@/lib/task-time'
+import { planDateRange } from './effort'
+import type { DayAvailability, Plan, PlanSettings } from './types'
+
+/** Buffer before and after each calendar event (minutes). */
+export const CALENDAR_EVENT_BUFFER_MINUTES = 30
+
+/** Default duration when an event has a start but no end. */
+const DEFAULT_EVENT_DURATION_MINUTES = 60
+
+type Interval = { start: number; end: number }
+
+function minsToHhmm(mins: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(mins)))
+  const h = Math.floor(clamped / 60)
+  const m = clamped % 60
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
+function mergeIntervals(intervals: Interval[]): Interval[] {
+  if (intervals.length === 0) return []
+  const sorted = [...intervals].sort((a, b) => a.start - b.start || a.end - b.end)
+  const out: Interval[] = [{ ...sorted[0] }]
+  for (let i = 1; i < sorted.length; i++) {
+    const cur = sorted[i]
+    const last = out[out.length - 1]
+    if (cur.start <= last.end) {
+      last.end = Math.max(last.end, cur.end)
+    } else {
+      out.push({ ...cur })
+    }
+  }
+  return out
+}
+
+function subtractBusy(window: Interval, busy: Interval[]): Interval[] {
+  let free: Interval[] = [{ ...window }]
+  for (const b of busy) {
+    const next: Interval[] = []
+    for (const f of free) {
+      if (b.end <= f.start || b.start >= f.end) {
+        next.push(f)
+        continue
+      }
+      if (b.start > f.start) {
+        next.push({ start: f.start, end: Math.min(b.start, f.end) })
+      }
+      if (b.end < f.end) {
+        next.push({ start: Math.max(b.end, f.start), end: f.end })
+      }
+    }
+    free = next.filter((x) => x.end - x.start >= 1)
+  }
+  return free
+}
+
+function eventBusyInterval(event: DueEventInstance): Interval | null {
+  const startRaw = event.startTime
+  if (!startRaw) return null
+  const start = parseClockTime(startRaw)
+  if (start === null) return null
+
+  let end: number | null = event.endTime ? parseClockTime(event.endTime) : null
+  if (end === null) {
+    end = start + DEFAULT_EVENT_DURATION_MINUTES
+  }
+  // Overnight end on same calendar cell — treat as end of day for that date.
+  if (end <= start) end = 24 * 60
+
+  const buffered: Interval = {
+    start: Math.max(0, start - CALENDAR_EVENT_BUFFER_MINUTES),
+    end: Math.min(24 * 60, end + CALENDAR_EVENT_BUFFER_MINUTES)
+  }
+  if (buffered.end <= buffered.start) return null
+  return buffered
+}
+
+function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interval[] {
+  const instances = eventsForDate(events, date)
+  const busy: Interval[] = []
+  for (const inst of instances) {
+    const interval = eventBusyInterval(inst)
+    if (interval) busy.push(interval)
+  }
+  return mergeIntervals(busy)
+}
+
+/**
+ * Derive a day's study window from defaults + timed calendar events.
+ *
+ * - Default horizon: settings.defaultDayStart → defaultDayEnd (1:30pm–10:30pm).
+ * - Timed events block study for ±30 minutes around them.
+ * - If any event starts before the default start (already awake), the horizon
+ *   opens at the end of those morning busy blocks (e.g. event until 11:00 →
+ *   study from 11:30).
+ * - Mid-day events carve free minutes out of the horizon (freeMinutes).
+ */
+export function computeCalendarDayAvailability(
+  date: string,
+  events: readonly DueEvent[],
+  settings: PlanSettings
+): DayAvailability {
+  const defaultStart = parseClockTime(settings.defaultDayStart ?? '13:30')
+  const defaultEnd = parseClockTime(settings.defaultDayEnd ?? '22:30')
+  if (defaultStart === null || defaultEnd === null || defaultEnd <= defaultStart) {
+    return { rest: true, source: 'calendar', freeMinutes: 0 }
+  }
+
+  const busy = busyIntervalsForDate(events, date)
+  const morningBusy = busy.filter((b) => b.start < defaultStart)
+
+  let horizonStart = defaultStart
+  if (morningBusy.length > 0) {
+    horizonStart = Math.max(...morningBusy.map((b) => b.end))
+  }
+  const horizonEnd = defaultEnd
+
+  if (horizonStart >= horizonEnd) {
+    return {
+      rest: true,
+      source: 'calendar',
+      freeMinutes: 0,
+      availableFrom: minsToHhmm(horizonStart),
+      availableUntil: minsToHhmm(horizonEnd)
+    }
+  }
+
+  const free = subtractBusy({ start: horizonStart, end: horizonEnd }, busy)
+  const freeMinutes = free.reduce((sum, f) => sum + (f.end - f.start), 0)
+
+  if (freeMinutes <= 0 || free.length === 0) {
+    return {
+      rest: true,
+      source: 'calendar',
+      freeMinutes: 0,
+      availableFrom: minsToHhmm(horizonStart),
+      availableUntil: minsToHhmm(horizonEnd)
+    }
+  }
+
+  return {
+    source: 'calendar',
+    rest: false,
+    availableFrom: minsToHhmm(free[0].start),
+    availableUntil: minsToHhmm(free[free.length - 1].end),
+    freeMinutes
+  }
+}
+
+function isManualOverride(day: DayAvailability | undefined): boolean {
+  if (!day) return false
+  if (day.source === 'manual') return true
+  // Legacy overrides (no source) that the user set before calendar fill.
+  if (day.source == null && (day.rest || day.availableFrom || day.availableUntil)) {
+    return true
+  }
+  return false
+}
+
+/**
+ * Fill `dayAvailability` for the plan horizon from the calendar.
+ * Leaves `source: 'manual'` (and legacy hand-edits) untouched.
+ */
+export function applyCalendarAvailability(
+  plan: Plan,
+  events: readonly DueEvent[]
+): Record<string, DayAvailability> {
+  const dates = planDateRange(plan)
+  const next: Record<string, DayAvailability> = {
+    ...(plan.dayAvailability ?? {})
+  }
+
+  for (const date of dates) {
+    if (isManualOverride(next[date])) continue
+    next[date] = computeCalendarDayAvailability(date, events, plan.settings)
+  }
+
+  // Drop pure-default calendar rows that match settings with full window and
+  // no holes — keep them anyway so Balancer shows calendar-derived days.
+  return next
+}
+
+/** Mark a day edit as manual (Generate won't overwrite). */
+export function asManualAvailability(
+  patch: Partial<DayAvailability> | null,
+  prev?: DayAvailability
+): DayAvailability | null {
+  if (patch === null) return null
+  const merged: DayAvailability = {
+    ...prev,
+    ...patch,
+    source: 'manual',
+    freeMinutes: null
+  }
+  if (!merged.rest && !merged.availableFrom && !merged.availableUntil) {
+    return null
+  }
+  return merged
+}

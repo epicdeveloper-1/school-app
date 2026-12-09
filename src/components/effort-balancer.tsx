@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { HelperText } from "@/components/helper-text";
+import { asManualAvailability } from "@/lib/study-planner/calendar-availability";
 import {
   dayCapacityMinutes,
   planDateRange,
@@ -211,20 +212,9 @@ export function EffortBalancer({
     if (patch === null) {
       delete next[selectedDate];
     } else {
-      const merged: DayAvailability = {
-        ...(next[selectedDate] ?? {}),
-        ...patch,
-      };
-      // Drop empty override
-      if (
-        !merged.rest &&
-        !merged.availableFrom &&
-        !merged.availableUntil
-      ) {
-        delete next[selectedDate];
-      } else {
-        next[selectedDate] = merged;
-      }
+      const manual = asManualAvailability(patch, next[selectedDate]);
+      if (!manual) delete next[selectedDate];
+      else next[selectedDate] = manual;
     }
     onChange({ dayAvailability: next });
   }
@@ -268,8 +258,10 @@ export function EffortBalancer({
         </h2>
         <HelperText className="mt-1 text-sm text-muted-foreground">
           Relative effort over dates drives how Generate splits each day.
-          Click a date to set a clock window or tweak a subject&apos;s weight.
-          Weight 0 skips that subject until it rises again.
+          Generate fills each day from the calendar (default 1:30–10:30 PM,
+          ±30m around events; morning events can open the day earlier). Click a
+          date to lock a manual window. Weight 0 skips that subject until it
+          rises again.
         </HelperText>
       </div>
 
@@ -512,6 +504,10 @@ export function EffortBalancer({
                   {capacity > 0
                     ? `${Math.round((capacity / 60) * 10) / 10}h`
                     : "none (rest / closed window)"}
+                  {dayOverride?.source === "calendar" &&
+                    dayOverride.freeMinutes != null &&
+                    ` · calendar free ${Math.round((dayOverride.freeMinutes / 60) * 10) / 10}h`}
+                  {dayOverride?.source === "manual" && " · manual lock"}
                   {isRestWeekday(selectedDate, plan.settings.restWeekdays) &&
                     " · weekly rest day"}
                 </p>

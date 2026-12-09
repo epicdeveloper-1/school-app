@@ -8,6 +8,13 @@ export interface DayAvailability {
   availableUntil?: string | null
   /** Explicit rest / no study (overrides window). */
   rest?: boolean
+  /**
+   * Free study minutes inside the window after subtracting buffered calendar
+   * events. When set, capacity uses this instead of until−from.
+   */
+  freeMinutes?: number | null
+  /** `manual` = user edited in Balancer; Generate won't overwrite. */
+  source?: 'manual' | 'calendar'
 }
 
 /** Relative effort at a date. Weight 0 = no study for that subject that day. */
@@ -119,6 +126,8 @@ export interface AiEnhanceResult {
 export interface GenerateResult {
   schedule: GeneratedSchedule
   clarifications?: string[]
+  /** Plan after calendar day-availability fill (persist alongside schedule). */
+  plan?: Plan
 }
 
 export const DEFAULT_SETTINGS: PlanSettings = {
@@ -128,8 +137,8 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   safetyBufferDays: 2,
   completeBy: null,
   startDate: null,
-  defaultDayStart: '09:00',
-  defaultDayEnd: '23:00'
+  defaultDayStart: '13:30',
+  defaultDayEnd: '22:30'
 }
 
 export function createId(prefix = 'id'): string {

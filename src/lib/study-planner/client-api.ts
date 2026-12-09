@@ -6,6 +6,8 @@ import {
 } from "@/lib/local-storage";
 import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
 import { generateSchedule } from "@/lib/study-planner/scheduler";
+import { listDueEvents } from "@/lib/due-events";
+import { applyCalendarAvailability } from "@/lib/study-planner/calendar-availability";
 import { migratePlanFields } from "@/lib/study-planner/effort";
 import {
   DEFAULT_SETTINGS,
@@ -107,6 +109,14 @@ function studyBridge() {
   return window.weeklyStrategy;
 }
 
+async function withCalendarDayAvailability(plan: Plan): Promise<Plan> {
+  const events = await listDueEvents();
+  return {
+    ...plan,
+    dayAvailability: applyCalendarAvailability(plan, events),
+  };
+}
+
 export const studyPlannerApi: StudyPlannerApi = {
   async listPlans() {
     const store = await loadStore();
@@ -179,34 +189,41 @@ export const studyPlannerApi: StudyPlannerApi = {
   },
 
   async generateRules(plan) {
-    return { schedule: generateSchedule(plan, { mode: "rules" }) };
+    const withCalendar = await withCalendarDayAvailability(plan);
+    return {
+      schedule: generateSchedule(withCalendar, { mode: "rules" }),
+      plan: withCalendar,
+    };
   },
 
   async generateAi(plan) {
+    const withCalendar = await withCalendarDayAvailability(plan);
     const bridge = studyBridge();
     if (!bridge?.studyGenerateAi) {
       return {
-        schedule: generateSchedule(plan, {
+        schedule: generateSchedule(withCalendar, {
           mode: "rules",
           aiWarning:
             "AI generate needs the desktop app — showing a rule-based plan.",
         }),
+        plan: withCalendar,
       };
     }
 
-    const result = await bridge.studyGenerateAi(plan);
+    const result = await bridge.studyGenerateAi(withCalendar);
     if (!result.ok || !result.enhance) {
       return {
-        schedule: generateSchedule(plan, {
+        schedule: generateSchedule(withCalendar, {
           mode: "rules",
           aiWarning:
             result.warning ||
             "AI enhance failed — showing a rule-based plan.",
         }),
+        plan: withCalendar,
       };
     }
 
-    const schedule = generateSchedule(plan, {
+    const schedule = generateSchedule(withCalendar, {
       mode: "ai",
       resourceOrders: result.enhance.resourceOrders,
       priorityTweaks: result.enhance.priorityTweaks,
@@ -216,6 +233,7 @@ export const studyPlannerApi: StudyPlannerApi = {
     return {
       schedule,
       clarifications: result.enhance.clarifications,
+      plan: withCalendar,
     };
   },
 

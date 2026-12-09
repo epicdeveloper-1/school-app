@@ -129,8 +129,8 @@ export function dayWindow(
   const override = availability?.[date]
   if (override?.rest) return null
 
-  const fromRaw = override?.availableFrom ?? settings.defaultDayStart ?? '09:00'
-  const untilRaw = override?.availableUntil ?? settings.defaultDayEnd ?? '23:00'
+  const fromRaw = override?.availableFrom ?? settings.defaultDayStart ?? '13:30'
+  const untilRaw = override?.availableUntil ?? settings.defaultDayEnd ?? '22:30'
   const fromMins = parseClockTime(fromRaw)
   const untilMins = parseClockTime(untilRaw)
   if (fromMins === null || untilMins === null) return null
@@ -157,7 +157,13 @@ export function dayCapacityMinutes(
   if (isRestWeekday && !unlockedRest) return 0
   const window = dayWindow(date, settings, availability)
   if (!window) return 0
-  const windowMins = window.untilMins - window.fromMins
+  const spanMins = window.untilMins - window.fromMins
+  // Calendar fill stores free minutes after subtracting buffered events.
+  const free =
+    override?.freeMinutes != null && override.freeMinutes >= 0
+      ? override.freeMinutes
+      : spanMins
+  const windowMins = Math.min(spanMins, free)
   const dailyCap = Math.max(0, Math.round(settings.dailyHours * 60))
   return Math.min(dailyCap, windowMins)
 }
@@ -243,10 +249,17 @@ export function removeKeyframe(
 
 /** Normalize plan fields for older saved blobs. */
 export function migratePlanFields(plan: Plan): Plan {
+  // Promote previous built-in defaults (9am–11pm) to the new 1:30pm–10:30pm window.
+  const rawStart = plan.settings.defaultDayStart
+  const rawEnd = plan.settings.defaultDayEnd
+  const defaultDayStart =
+    !rawStart || rawStart === '09:00' ? '13:30' : rawStart
+  const defaultDayEnd =
+    !rawEnd || rawEnd === '23:00' ? '22:30' : rawEnd
   const settings: PlanSettings = {
     ...plan.settings,
-    defaultDayStart: plan.settings.defaultDayStart ?? '09:00',
-    defaultDayEnd: plan.settings.defaultDayEnd ?? '23:00'
+    defaultDayStart,
+    defaultDayEnd
   }
   const dayAvailability = plan.dayAvailability ?? {}
   let effortCurves = plan.effortCurves ?? []
