@@ -1112,11 +1112,11 @@ export function StudyPlannerPanel() {
                             .map((r) => (
                               <li
                                 key={r.id}
-                                className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
+                                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
                               >
-                                <div className="min-w-0 text-ink">
+                                <div className="flex min-w-0 items-center gap-2 text-ink">
                                   {r.priority != null && (
-                                    <span className="mr-2 text-xs font-medium text-muted-foreground">
+                                    <span className="text-xs font-medium text-muted-foreground">
                                       #{r.priority}
                                     </span>
                                   )}
@@ -1124,19 +1124,16 @@ export function StudyPlannerPanel() {
                                     {r.title.trim() || "Untitled"}
                                   </span>
                                   {r.url ? (
-                                    <>
-                                      {" "}
-                                      <a
-                                        href={r.url}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        aria-label="Open link"
-                                        title="Open link"
-                                        className="inline-flex align-middle text-seafoam hover:opacity-80"
-                                      >
-                                        <ExternalLink className="size-3.5" />
-                                      </a>
-                                    </>
+                                    <a
+                                      href={r.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      aria-label="Open link"
+                                      title="Open link"
+                                      className="inline-flex shrink-0 text-seafoam hover:opacity-80"
+                                    >
+                                      <ExternalLink className="size-3.5" />
+                                    </a>
                                   ) : null}
                                 </div>
                                 <span className="shrink-0 text-muted-foreground">
@@ -1596,7 +1593,7 @@ export function StudyPlannerPanel() {
                       plan.settings.defaultDayStart ?? "09:00",
                     )}
                     key={`start-${plan.settings.defaultDayStart}`}
-                    placeholder="9:00 AM"
+                    placeholder="1:30 PM"
                     aria-label="Default day start"
                     onBlur={(e) => {
                       const normalized = normalizeClockTime(e.target.value);
@@ -1618,7 +1615,7 @@ export function StudyPlannerPanel() {
                       plan.settings.defaultDayEnd ?? "23:00",
                     )}
                     key={`end-${plan.settings.defaultDayEnd}`}
-                    placeholder="11:00 PM"
+                    placeholder="10:30 PM"
                     aria-label="Default day end"
                     onBlur={(e) => {
                       const normalized = normalizeClockTime(e.target.value);
@@ -1779,31 +1776,28 @@ export function StudyPlannerPanel() {
                               key={`${session.resourceId}-${idx}`}
                               className="flex items-start justify-between gap-3 border-t border-border/50 py-2 text-sm first:border-t-0"
                             >
-                              <div className="text-ink">
+                              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink">
                                 <strong style={color ? { color } : undefined}>
                                   {session.subjectName}
                                 </strong>
-                                {" · "}
-                                {session.title}
+                                <span aria-hidden>·</span>
+                                <span>{session.title}</span>
                                 {session.isReview && (
-                                  <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
                                     review
                                   </span>
                                 )}
                                 {session.url && (
-                                  <>
-                                    {" "}
-                                    <a
-                                      href={session.url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      aria-label="Open link"
-                                      title="Open link"
-                                      className="inline-flex align-middle text-seafoam hover:opacity-80"
-                                    >
-                                      <ExternalLink className="size-3.5" />
-                                    </a>
-                                  </>
+                                  <a
+                                    href={session.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    aria-label="Open link"
+                                    title="Open link"
+                                    className="inline-flex shrink-0 text-seafoam hover:opacity-80"
+                                  >
+                                    <ExternalLink className="size-3.5" />
+                                  </a>
                                 )}
                               </div>
                               <span className="shrink-0 text-muted-foreground">
