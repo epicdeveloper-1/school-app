@@ -1017,7 +1017,9 @@ export function StudyPlannerPanel() {
             )}
           </div>
         </div>
-        <span className="shrink-0 text-muted-foreground">{session.minutes}m</span>
+        <span className="shrink-0 text-muted-foreground">
+          {formatDuration(session.minutes)}
+        </span>
       </div>
     );
   }
@@ -2223,7 +2225,7 @@ export function StudyPlannerPanel() {
                                       }
                                       title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
                                     >
-                                      {s.title} {s.minutes}m
+                                      {s.title} {formatDuration(s.minutes)}
                                     </button>
                                   );
                                 })}
