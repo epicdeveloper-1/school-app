@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  ExternalLink,
   Move,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -2939,10 +2940,12 @@ export function WeeklyStrategyBoard() {
                                     href={item.url}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="ml-1.5 text-xs text-seafoam no-underline hover:underline"
+                                    aria-label="Open link"
+                                    title="Open link"
+                                    className="ml-1.5 inline-flex shrink-0 align-middle text-seafoam no-underline hover:opacity-80"
                                     onClick={(e) => e.stopPropagation()}
                                   >
-                                    link
+                                    <ExternalLink className="size-3.5" />
                                   </a>
                                 ) : null}
                                 {carryFromNote(row)}
