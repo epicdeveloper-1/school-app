@@ -945,14 +945,14 @@ export function StudyPlannerPanel() {
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
-      setScheduleMoving(true);
+      setScheduleMoving(false);
       setScheduleDragId(null);
       setScheduleDragHeight(0);
       setScheduleDropIndicator(null);
       const notes = result.clarifications?.length
         ? ` ${result.clarifications.join(" ")}`
         : "";
-      setStatus(`Plan ready — drag sessions to tweak.${notes}`);
+      setStatus(`Plan ready.${notes}`);
       setGenerateProgress(null);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Generate failed");
