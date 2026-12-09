@@ -44,7 +44,7 @@ export type DayMeta = {
 
 /** A day-board box shown again on another day, still the same source item. */
 export type CarriedBoxRef = {
-  kind: "event" | "cs" | "routine" | "task";
+  kind: "event" | "cs" | "routine" | "task" | "study";
   sourceWeekOf: string;
   sourceDay: DayKey;
   /** Stable board row id of the original box. */

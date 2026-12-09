@@ -5,8 +5,12 @@ import { ExternalLink } from "lucide-react";
 import { EffortBalancer } from "@/components/effort-balancer";
 import { HelperText } from "@/components/helper-text";
 import { useTags } from "@/components/tags-provider";
+import { Checkbox } from "@/components/ui/checkbox";
 import { boxTagMeta } from "@/lib/box-tags";
-import { studyPlannerApi } from "@/lib/study-planner/client-api";
+import {
+  studyPlannerApi,
+  subscribeStudyPlanner,
+} from "@/lib/study-planner/client-api";
 import { syncEffortCurves } from "@/lib/study-planner/effort";
 import {
   applyResourcePriority,
@@ -23,6 +27,7 @@ import {
   type PlanSettings,
   type PlanSummary,
   type Resource,
+  type ScheduleSession,
   type Subject,
   type SubjectEffortCurve,
   type Weekday,
@@ -230,6 +235,32 @@ export function StudyPlannerPanel() {
   useEffect(() => {
     void refreshHome();
   }, [refreshHome]);
+
+  /** Keep completion / show-on-board in sync when the board toggles the same sessions. */
+  useEffect(() => {
+    return subscribeStudyPlanner(() => {
+      const current = planRef.current;
+      if (!current) return;
+      void studyPlannerApi.getPlan(current.id).then((loaded) => {
+        if (!loaded || planRef.current?.id !== loaded.id) return;
+        const local = planRef.current;
+        if (!local) return;
+        if (
+          local.showOnBoard === loaded.showOnBoard &&
+          JSON.stringify(local.generatedSchedule) ===
+            JSON.stringify(loaded.generatedSchedule)
+        ) {
+          return;
+        }
+        setPlanState({
+          ...local,
+          showOnBoard: loaded.showOnBoard,
+          generatedSchedule: loaded.generatedSchedule,
+          updatedAt: loaded.updatedAt,
+        });
+      });
+    });
+  }, []);
 
   const selectedSubject = useMemo(
     () => plan?.subjects.find((s) => s.id === selectedSubjectId) ?? null,
@@ -797,6 +828,85 @@ export function StudyPlannerPanel() {
     if (!plan) return;
     const res = await studyPlannerApi.exportIcs(plan);
     if (res.ok) setStatus("Exported calendar");
+  }
+
+  function toggleShowOnBoard() {
+    const current = planRef.current;
+    if (!current?.generatedSchedule) return;
+    const next = !Boolean(current.showOnBoard);
+    persist({ ...current, showOnBoard: next });
+    setStatus(
+      next
+        ? "Schedule boxes added to the weekly board."
+        : "Schedule boxes removed from the weekly board.",
+    );
+  }
+
+  function toggleSessionDone(sessionId: string) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    if (!current || !schedule) return;
+    const days = schedule.days.map((day) => ({
+      ...day,
+      sessions: day.sessions.map((session) =>
+        session.id === sessionId
+          ? { ...session, done: !Boolean(session.done) }
+          : session,
+      ),
+    }));
+    persist({
+      ...current,
+      generatedSchedule: { ...schedule, days },
+    });
+  }
+
+  function sessionRow(session: ScheduleSession, key: string) {
+    const color = subjectColorById.get(session.subjectId);
+    const done = Boolean(session.done);
+    return (
+      <div
+        key={key}
+        className="flex items-start justify-between gap-3 border-t border-border/50 py-2 text-sm first:border-t-0"
+      >
+        <div className="flex min-w-0 items-start gap-2">
+          <Checkbox
+            checked={done}
+            onCheckedChange={() => toggleSessionDone(session.id)}
+            className="mt-0.5"
+            aria-label={`Mark ${session.subjectName}: ${session.title} complete`}
+          />
+          <div
+            className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${
+              done ? "text-muted-foreground line-through" : "text-ink"
+            }`}
+          >
+            <strong style={!done && color ? { color } : undefined}>
+              {session.subjectName}
+            </strong>
+            <span aria-hidden>·</span>
+            <span>{session.title}</span>
+            {session.isReview && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900 no-underline">
+                review
+              </span>
+            )}
+            {session.url && (
+              <a
+                href={session.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open link"
+                title="Open link"
+                className="inline-flex shrink-0 text-seafoam no-underline hover:opacity-80"
+              >
+                <ExternalLink className="size-3.5" />
+              </a>
+            )}
+          </div>
+        </div>
+        <span className="shrink-0 text-muted-foreground">{session.minutes}m</span>
+      </div>
+    );
   }
 
   const weekChunks = useMemo(() => {
@@ -1734,6 +1844,21 @@ export function StudyPlannerPanel() {
                   </button>
                   <button
                     type="button"
+                    className={
+                      plan.showOnBoard ? btnPrimaryClass : btnClass
+                    }
+                    disabled={!plan.generatedSchedule}
+                    onClick={toggleShowOnBoard}
+                    title={
+                      plan.showOnBoard
+                        ? "Remove linked schedule boxes from the weekly board"
+                        : "Add every scheduled session as a linked box on the weekly board"
+                    }
+                  >
+                    {plan.showOnBoard ? "On board" : "Add to board"}
+                  </button>
+                  <button
+                    type="button"
                     className={btnClass}
                     disabled={!plan.generatedSchedule}
                     onClick={() => void exportMd()}
@@ -1796,43 +1921,12 @@ export function StudyPlannerPanel() {
                             {(total / 60).toFixed(1)}h
                           </span>
                         </h3>
-                        {day.sessions.map((session, idx) => {
-                          const color = subjectColorById.get(session.subjectId);
-                          return (
-                            <div
-                              key={`${session.resourceId}-${idx}`}
-                              className="flex items-start justify-between gap-3 border-t border-border/50 py-2 text-sm first:border-t-0"
-                            >
-                              <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-ink">
-                                <strong style={color ? { color } : undefined}>
-                                  {session.subjectName}
-                                </strong>
-                                <span aria-hidden>·</span>
-                                <span>{session.title}</span>
-                                {session.isReview && (
-                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
-                                    review
-                                  </span>
-                                )}
-                                {session.url && (
-                                  <a
-                                    href={session.url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    aria-label="Open link"
-                                    title="Open link"
-                                    className="inline-flex shrink-0 text-seafoam hover:opacity-80"
-                                  >
-                                    <ExternalLink className="size-3.5" />
-                                  </a>
-                                )}
-                              </div>
-                              <span className="shrink-0 text-muted-foreground">
-                                {session.minutes}m
-                              </span>
-                            </div>
-                          );
-                        })}
+                        {day.sessions.map((session, idx) =>
+                          sessionRow(
+                            session,
+                            session.id || `${session.resourceId}-${idx}`,
+                          ),
+                        )}
                       </div>
                     );
                   })}
@@ -1867,24 +1961,31 @@ export function StudyPlannerPanel() {
                             <div className="mt-2 space-y-1">
                               {cell.sessions.slice(0, 4).map((s, i) => {
                                 const color = subjectColorById.get(s.subjectId);
+                                const done = Boolean(s.done);
                                 return (
-                                  <span
-                                    key={i}
-                                    className={`block truncate rounded px-1.5 py-0.5 ${
-                                      color ? "" : "bg-seafoam/10 text-ink"
+                                  <button
+                                    key={s.id || i}
+                                    type="button"
+                                    onClick={() => toggleSessionDone(s.id)}
+                                    className={`block w-full truncate rounded px-1.5 py-0.5 text-left ${
+                                      done
+                                        ? "bg-muted/60 text-muted-foreground line-through"
+                                        : color
+                                          ? ""
+                                          : "bg-seafoam/10 text-ink"
                                     }`}
                                     style={
-                                      color
+                                      !done && color
                                         ? {
                                             color,
                                             backgroundColor: `${color}22`,
                                           }
                                         : undefined
                                     }
-                                    title={`${s.subjectName}: ${s.title}`}
+                                    title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
                                   >
                                     {s.subjectName.split(" ")[0]} {s.minutes}m
-                                  </span>
+                                  </button>
                                 );
                               })}
                               {cell.sessions.length > 4 && (

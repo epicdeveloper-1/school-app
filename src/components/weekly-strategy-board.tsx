@@ -136,6 +136,16 @@ import {
   toggleRecurringTodo,
 } from "@/lib/recurring-todos";
 import {
+  overlayStudySessionsForWeek,
+  type StudyBoardBox,
+} from "@/lib/study-planner/board-overlay";
+import {
+  peekStudyPlans,
+  studyPlannerApi,
+  subscribeStudyPlanner,
+} from "@/lib/study-planner/client-api";
+import type { Plan as StudyPlan } from "@/lib/study-planner/types";
+import {
   Reminder,
   ReminderBoardBox,
   initRemindersStore,
@@ -360,6 +370,7 @@ type DayBoardRow =
       index: number;
       carry?: CarryPointer;
     }
+  | { kind: "study"; item: StudyBoardBox; index: number; carry?: CarryPointer }
   | { kind: "task"; item: TaskItem; index: number; carry?: CarryPointer };
 
 function boardRowId(row: DayBoardRow): string {
@@ -371,6 +382,8 @@ function boardRowId(row: DayBoardRow): string {
     case "routine":
       return row.item.id;
     case "reminder":
+      return row.item.id;
+    case "study":
       return row.item.id;
     case "task":
       return row.item.id;
@@ -419,6 +432,8 @@ function boardRowLabel(row: DayBoardRow): string {
       return row.item.text;
     case "reminder":
       return row.item.text;
+    case "study":
+      return row.item.text;
     case "task":
       return taskBodyText(row.item);
   }
@@ -462,6 +477,15 @@ function boxActionState(row: DayBoardRow): {
       time: timeFromClock(row.item.startTime, row.item.endTime),
       tags: normalizeTaskTags(row.item.tags),
       scopeNote: "Saves on the calendar box for every week.",
+    };
+  }
+  if (row.kind === "study") {
+    return {
+      canTime: false,
+      canTags: false,
+      time: null,
+      tags: normalizeTaskTags(row.item.tags),
+      scopeNote: "Linked to Study Planner — check off updates both places.",
     };
   }
   return { canTime: false, canTags: false, time: null, tags: [] };
@@ -514,6 +538,14 @@ function rowSortKey(
         index: row.index,
         startMinutes: null,
       };
+    case "study":
+      return {
+        done: row.item.done,
+        tags: normalizeTaskTags(row.item.tags),
+        text: row.item.text,
+        index: row.index,
+        startMinutes: null,
+      };
     case "task":
       return {
         done: row.item.done,
@@ -556,6 +588,7 @@ const CARRY_KINDS = new Set<CarriedBoxRef["kind"]>([
   "cs",
   "routine",
   "task",
+  "study",
 ]);
 
 function normalizeCarriedBoxes(
@@ -783,6 +816,8 @@ export function WeeklyStrategyBoard() {
   const [routineTick, setRoutineTick] = useState(0);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [cs234Items, setCs234Items] = useState<Cs234ChecklistItem[]>([]);
+  const [studyPlans, setStudyPlans] = useState<StudyPlan[]>([]);
+  const [studyTick, setStudyTick] = useState(0);
   /** Bumped when a past-week plan is edited from Missed so that list re-reads storage. */
   const [planRevision, setPlanRevision] = useState(0);
   const [loadState, setLoadState] = useState<LoadState>("loading");
@@ -912,6 +947,9 @@ export function WeeklyStrategyBoard() {
         if (cancelled) return;
         setReminders(await listReminders());
 
+        setStudyPlans(await studyPlannerApi.listAllPlans());
+        if (cancelled) return;
+
         const stored = await loadPlan(currentWeek);
         if (cancelled) return;
 
@@ -989,6 +1027,18 @@ export function WeeklyStrategyBoard() {
     });
   }, []);
 
+  useEffect(() => {
+    return subscribeStudyPlanner(() => {
+      const peeked = peekStudyPlans();
+      if (peeked.length > 0) {
+        setStudyPlans(peeked);
+      } else {
+        void studyPlannerApi.listAllPlans().then(setStudyPlans);
+      }
+      setStudyTick((n) => n + 1);
+    });
+  }, []);
+
   const planWeekRef = useRef<string | null>(null);
   planWeekRef.current = plan?.weekOf ?? null;
   /** Skip autosave when plan only mirrors disk/cloud (refresh + pull). */
@@ -1007,6 +1057,7 @@ export function WeeklyStrategyBoard() {
       setRecurringTodos(await listRecurringTodos());
       setReminders(await listReminders());
       setBoxDone(peekBoxDone());
+      setStudyPlans(await studyPlannerApi.listAllPlans());
     }
     window.addEventListener(DATA_SYNC_EVENT, onDataSynced);
     return () => window.removeEventListener(DATA_SYNC_EVENT, onDataSynced);
@@ -1649,6 +1700,11 @@ export function WeeklyStrategyBoard() {
     );
   };
 
+  const studyBoxesForWeek = (targetWeekOf: string, dayKey: DayKey) => {
+    void studyTick;
+    return overlayStudySessionsForWeek(studyPlans, targetWeekOf)[dayKey] ?? [];
+  };
+
   const csOverlayForWeek = (targetWeekOf: string, dayKey: DayKey) => {
     const weekCs = csWeekNumberForBoardWeek(targetWeekOf);
     if (weekCs == null) return [] as Cs234ChecklistItem[];
@@ -1665,10 +1721,12 @@ export function WeeklyStrategyBoard() {
   ): TaskItem[] => {
     const eventBoxes = eventBoxesForWeek(targetWeekOf, dayKey);
     const routineBoxes = routineBoxesForWeek(targetWeekOf, dayKey);
+    const studyBoxes = studyBoxesForWeek(targetWeekOf, dayKey);
     const csOverlay = csOverlayForWeek(targetWeekOf, dayKey);
     const overlays: OverlayRef[] = [
       ...eventBoxes.map((i) => ({ text: i.text, tags: i.tags })),
       ...routineBoxes.map((i) => ({ text: i.text, tags: i.tags })),
+      ...studyBoxes.map((i) => ({ text: i.text, tags: i.tags })),
       ...csOverlay.map((i) => ({
         text: i.label,
         tags: ["cs234"] as BoxTag[],
@@ -1698,6 +1756,9 @@ export function WeeklyStrategyBoard() {
     }
     for (const item of routineBoxesForWeek(targetWeekOf, dayKey)) {
       rows.push({ kind: "routine", item, index: index++ });
+    }
+    for (const item of studyBoxesForWeek(targetWeekOf, dayKey)) {
+      rows.push({ kind: "study", item, index: index++ });
     }
     for (const item of reminderBoxesForDay(reminders, weekPlan, dayKey)) {
       rows.push({ kind: "reminder", item, index: index++ });
@@ -1853,6 +1914,12 @@ export function WeeklyStrategyBoard() {
       case "reminder":
         void toggleReminder(row.item.reminderId);
         break;
+      case "study":
+        void studyPlannerApi.toggleSessionDone(
+          row.item.planId,
+          row.item.sessionId,
+        );
+        break;
       case "task":
         toggleTask(day, row.item.id, missedWeekOf);
         break;
@@ -2006,7 +2073,9 @@ export function WeeklyStrategyBoard() {
     const estimates =
       (sourceWeek === weekOf ? plan : planForWeek(sourceWeek)).overlayEstimates ??
       {};
-    if (row.kind === "event") return estimates[boxId] ?? row.item.estimateMinutes;
+    if (row.kind === "event" || row.kind === "study") {
+      return estimates[boxId] ?? row.item.estimateMinutes;
+    }
     return estimates[boxId];
   }
 
@@ -2028,14 +2097,14 @@ export function WeeklyStrategyBoard() {
         : row.kind === "reminder"
           ? reminderEstimateKey(row.item.reminderId)
           : row.item.id;
-    if (row.kind === "event") {
+    if (row.kind === "event" || row.kind === "study") {
       const seriesDefault =
         row.item.estimateMinutes && row.item.estimateMinutes > 0
           ? row.item.estimateMinutes
           : undefined;
       const next = minutes && minutes > 0 ? minutes : undefined;
-      // Same as the calendar duration stays linked, so a later calendar
-      // change updates this week. A different time is kept for this week.
+      // Same as the calendar/study duration stays linked. A different time is
+      // kept for this week only.
       setOverlayEstimate(
         boxId,
         next === seriesDefault ? undefined : next,
@@ -2231,6 +2300,12 @@ export function WeeklyStrategyBoard() {
         break;
       case "reminder":
         void toggleReminder(row.item.reminderId);
+        break;
+      case "study":
+        void studyPlannerApi.toggleSessionDone(
+          row.item.planId,
+          row.item.sessionId,
+        );
         break;
       case "task":
         toggleTask(
@@ -2825,6 +2900,73 @@ export function WeeklyStrategyBoard() {
                             >
                               Remove
                             </button>
+                          </BoardRowLi>
+                        );
+                      }
+
+                      if (row.kind === "study") {
+                        const item = row.item;
+                        return (
+                          <BoardRowLi key={rowId} {...rowShellWithSubs}>
+                            <Checkbox
+                              checked={item.done}
+                              onCheckedChange={() =>
+                                toggleBoardRow(day.key, row)
+                              }
+                              className="mt-0.5"
+                              aria-label={`Mark ${item.text} complete`}
+                            />
+                            <span
+                              className={`min-w-0 flex-1 text-sm leading-snug ${
+                                item.done ? "line-through" : ""
+                              }`}
+                            >
+                              <TaskTagPrefixes
+                                tags={item.tags}
+                                dimmed={item.done}
+                                separator={Boolean(item.text)}
+                              />
+                              <span
+                                className={
+                                  item.done
+                                    ? "text-muted-foreground"
+                                    : "text-foreground"
+                                }
+                              >
+                                {item.text}
+                                {item.url ? (
+                                  <a
+                                    href={item.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="ml-1.5 text-xs text-seafoam no-underline hover:underline"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    link
+                                  </a>
+                                ) : null}
+                                {carryFromNote(row)}
+                              </span>
+                            </span>
+                            <TaskEstimateInput
+                              minutes={estimateMinutesFor(row)}
+                              dimmed={item.done}
+                              onChange={(minutes) =>
+                                setRowEstimate(row, day.key, minutes)
+                              }
+                            />
+                            {row.carry ? (
+                              <button
+                                type="button"
+                                onClick={() => removeCarry(day.key, row)}
+                                title="Remove from today"
+                                className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
+                              >
+                                Remove
+                              </button>
+                            ) : (
+                              <RemoveSlotSpacer />
+                            )}
                           </BoardRowLi>
                         );
                       }

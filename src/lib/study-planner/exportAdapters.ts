@@ -31,8 +31,9 @@ export function toMarkdown(plan: Plan, schedule: GeneratedSchedule): string {
     for (const session of day.sessions) {
       const link = session.url ? ` — ${session.url}` : ''
       const review = session.isReview ? ' _(review)_' : ''
+      const mark = session.done ? 'x' : ' '
       lines.push(
-        `- [ ] **${session.subjectName}**: ${session.title}${review} — ${session.minutes} min${link}`
+        `- [${mark}] **${session.subjectName}**: ${session.title}${review} — ${session.minutes} min${link}`
       )
     }
     lines.push('')

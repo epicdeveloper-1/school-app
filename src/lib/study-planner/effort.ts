@@ -259,6 +259,36 @@ export function removeKeyframe(
   })
 }
 
+/** Ensure every scheduled session has a stable id (board / completion link). */
+export function ensureScheduleSessionIds(plan: Plan): Plan {
+  const schedule = plan.generatedSchedule
+  if (!schedule) return plan
+  let changed = false
+  const days = schedule.days.map((day) => ({
+    ...day,
+    sessions: day.sessions.map((session, index) => {
+      if (session.id) {
+        if (session.done === undefined) {
+          changed = true
+          return { ...session, done: false }
+        }
+        return session
+      }
+      changed = true
+      return {
+        ...session,
+        id: `sess_${plan.id}_${day.date}_${index}`,
+        done: Boolean(session.done)
+      }
+    })
+  }))
+  if (!changed) return plan
+  return {
+    ...plan,
+    generatedSchedule: { ...schedule, days }
+  }
+}
+
 /** Normalize plan fields for older saved blobs. */
 export function migratePlanFields(plan: Plan): Plan {
   const s = plan.settings ?? ({} as PlanSettings)
@@ -278,11 +308,12 @@ export function migratePlanFields(plan: Plan): Plan {
     ...plan,
     settings,
     dayAvailability,
-    effortCurves
+    effortCurves,
+    showOnBoard: Boolean(plan.showOnBoard)
   }
   effortCurves = syncEffortCurves(withSettings)
-  return {
+  return ensureScheduleSessionIds({
     ...withSettings,
     effortCurves
-  }
+  })
 }

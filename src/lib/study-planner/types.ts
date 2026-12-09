@@ -70,6 +70,8 @@ export interface Subject {
 }
 
 export interface ScheduleSession {
+  /** Stable id for board linking / completion (assigned at generate or migrate). */
+  id: string
   subjectId: string
   resourceId: string
   subjectName: string
@@ -77,6 +79,8 @@ export interface ScheduleSession {
   minutes: number
   url?: string
   isReview?: boolean
+  /** Shared with weekly board when showOnBoard is on. */
+  done?: boolean
 }
 
 export interface ScheduleDay {
@@ -103,6 +107,11 @@ export interface Plan {
   /** Editable relative-effort curves (input to the scheduler). */
   effortCurves: SubjectEffortCurve[]
   generatedSchedule?: GeneratedSchedule | null
+  /**
+   * When true, every session in generatedSchedule appears as a linked box on
+   * the weekly strategy board. Toggle off to remove without deleting the plan.
+   */
+  showOnBoard?: boolean
   createdAt: string
   updatedAt: string
 }

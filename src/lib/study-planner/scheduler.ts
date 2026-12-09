@@ -6,6 +6,7 @@ import {
 } from './effort'
 import {
   SETTINGS_FALLBACKS,
+  createId,
   type GeneratedSchedule,
   type Plan,
   type PlanSettings,
@@ -15,6 +16,16 @@ import {
   type Subject,
   type Weekday
 } from './types'
+
+function makeSession(
+  partial: Omit<ScheduleSession, 'id' | 'done'>
+): ScheduleSession {
+  return {
+    id: createId('sess'),
+    done: false,
+    ...partial
+  }
+}
 
 function parseDate(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number)
@@ -261,15 +272,17 @@ function allocateDay(
         continue
       }
       const mins = Math.min(block, reviewBudget - reviewUsed, remaining)
-      sessions.push({
-        subjectId: reviewItem.subjectId,
-        resourceId: reviewItem.resourceId,
-        subjectName: reviewItem.subjectName,
-        title: `Review: ${reviewItem.title}`,
-        minutes: mins,
-        url: reviewItem.url,
-        isReview: true
-      })
+      sessions.push(
+        makeSession({
+          subjectId: reviewItem.subjectId,
+          resourceId: reviewItem.resourceId,
+          subjectName: reviewItem.subjectName,
+          title: `Review: ${reviewItem.title}`,
+          minutes: mins,
+          url: reviewItem.url,
+          isReview: true
+        })
+      )
       reviewUsed += mins
       used += mins
       lastSubjectId = reviewItem.subjectId
@@ -293,15 +306,17 @@ function allocateDay(
       } else {
         const mins = Math.min(block, alt.remainingMinutes, remaining)
         alt.remainingMinutes -= mins
-        sessions.push({
-          subjectId: alt.subjectId,
-          resourceId: alt.resourceId,
-          subjectName: alt.subjectName,
-          title: alt.title,
-          minutes: mins,
-          url: alt.url,
-          isReview: false
-        })
+        sessions.push(
+          makeSession({
+            subjectId: alt.subjectId,
+            resourceId: alt.resourceId,
+            subjectName: alt.subjectName,
+            title: alt.title,
+            minutes: mins,
+            url: alt.url,
+            isReview: false
+          })
+        )
         used += mins
         lastSubjectId = alt.subjectId
         subjectMinutes[alt.subjectId] = (subjectMinutes[alt.subjectId] ?? 0) + mins
@@ -314,15 +329,17 @@ function allocateDay(
 
     const mins = Math.min(block, item.remainingMinutes, remaining)
     item.remainingMinutes -= mins
-    sessions.push({
-      subjectId: item.subjectId,
-      resourceId: item.resourceId,
-      subjectName: item.subjectName,
-      title: item.title,
-      minutes: mins,
-      url: item.url,
-      isReview: false
-    })
+    sessions.push(
+      makeSession({
+        subjectId: item.subjectId,
+        resourceId: item.resourceId,
+        subjectName: item.subjectName,
+        title: item.title,
+        minutes: mins,
+        url: item.url,
+        isReview: false
+      })
+    )
     used += mins
     lastSubjectId = item.subjectId
     subjectMinutes[item.subjectId] = already + mins
@@ -402,15 +419,17 @@ export function generateSchedule(
     while (item.remainingMinutes > 0) {
       const mins = Math.min(sessionMinutes, item.remainingMinutes)
       item.remainingMinutes -= mins
-      day.sessions.push({
-        subjectId: item.subjectId,
-        resourceId: item.resourceId,
-        subjectName: item.subjectName,
-        title: `${item.title} (overflow)`,
-        minutes: mins,
-        url: item.url,
-        isReview: false
-      })
+      day.sessions.push(
+        makeSession({
+          subjectId: item.subjectId,
+          resourceId: item.resourceId,
+          subjectName: item.subjectName,
+          title: `${item.title} (overflow)`,
+          minutes: mins,
+          url: item.url,
+          isReview: false
+        })
+      )
     }
   }
 

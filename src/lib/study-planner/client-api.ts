@@ -43,7 +43,25 @@ export type StudyPlannerApi = {
   generateAi: (plan: Plan) => Promise<GenerateResult>;
   exportMarkdown: (plan: Plan) => Promise<StudyExportResult>;
   exportIcs: (plan: Plan) => Promise<StudyExportResult>;
+  /** All plans (normalized) — used by the weekly board overlay. */
+  listAllPlans: () => Promise<Plan[]>;
+  setShowOnBoard: (planId: string, show: boolean) => Promise<Plan | null>;
+  toggleSessionDone: (planId: string, sessionId: string) => Promise<boolean>;
 };
+
+const listeners = new Set<() => void>();
+
+function notifyStudyPlanner(): void {
+  for (const fn of listeners) fn();
+}
+
+/** Board + planner UIs subscribe so checkboxes / show-on-board stay linked. */
+export function subscribeStudyPlanner(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+let memoryStore: StoreBlob | null = null;
 
 function normalizePlan(plan: Plan): Plan {
   return migratePlanFields({
@@ -72,7 +90,7 @@ function toSummary(plan: Plan): PlanSummary {
   };
 }
 
-async function loadStore(): Promise<StoreBlob> {
+async function readStoreFromDisk(): Promise<StoreBlob> {
   try {
     const raw = await readLocalStorageValue(STORAGE_KEY);
     if (!raw) return { plans: {} };
@@ -86,8 +104,16 @@ async function loadStore(): Promise<StoreBlob> {
   }
 }
 
+async function loadStore(): Promise<StoreBlob> {
+  if (memoryStore) return memoryStore;
+  memoryStore = await readStoreFromDisk();
+  return memoryStore;
+}
+
 async function saveStore(store: StoreBlob): Promise<void> {
+  memoryStore = store;
   await writeLocalStorageValue(STORAGE_KEY, JSON.stringify(store));
+  notifyStudyPlanner();
 }
 
 function downloadText(filename: string, content: string, mime: string): void {
@@ -117,12 +143,51 @@ async function withCalendarDayAvailability(plan: Plan): Promise<Plan> {
   };
 }
 
+function patchSessionDone(
+  plan: Plan,
+  sessionId: string,
+): { plan: Plan; nextDone: boolean } | null {
+  const schedule = plan.generatedSchedule;
+  if (!schedule) return null;
+  let found = false;
+  let nextDone = false;
+  const days = schedule.days.map((day) => ({
+    ...day,
+    sessions: day.sessions.map((session) => {
+      if (session.id !== sessionId) return session;
+      found = true;
+      nextDone = !Boolean(session.done);
+      return { ...session, done: nextDone };
+    }),
+  }));
+  if (!found) return null;
+  return {
+    nextDone,
+    plan: {
+      ...plan,
+      generatedSchedule: { ...schedule, days },
+    },
+  };
+}
+
+export function peekStudyPlans(): Plan[] {
+  if (!memoryStore) return [];
+  return Object.values(memoryStore.plans).map(normalizePlan);
+}
+
 export const studyPlannerApi: StudyPlannerApi = {
   async listPlans() {
     const store = await loadStore();
     return Object.values(store.plans)
       .map(normalizePlan)
       .map(toSummary)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  },
+
+  async listAllPlans() {
+    const store = await loadStore();
+    return Object.values(store.plans)
+      .map(normalizePlan)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   },
 
@@ -142,6 +207,7 @@ export const studyPlannerApi: StudyPlannerApi = {
       dayAvailability: {},
       effortCurves: [],
       generatedSchedule: null,
+      showOnBoard: false,
       createdAt: now,
       updatedAt: now,
     };
@@ -170,6 +236,35 @@ export const studyPlannerApi: StudyPlannerApi = {
     delete store.plans[id];
     await saveStore(store);
     return true;
+  },
+
+  async setShowOnBoard(planId, show) {
+    const store = await loadStore();
+    const existing = store.plans[planId];
+    if (!existing) return null;
+    const next = normalizePlan({
+      ...existing,
+      showOnBoard: show,
+      updatedAt: new Date().toISOString(),
+    });
+    store.plans[planId] = next;
+    await saveStore(store);
+    return next;
+  },
+
+  async toggleSessionDone(planId, sessionId) {
+    const store = await loadStore();
+    const existing = store.plans[planId];
+    if (!existing) return false;
+    const patched = patchSessionDone(normalizePlan(existing), sessionId);
+    if (!patched) return false;
+    const next: Plan = {
+      ...patched.plan,
+      updatedAt: new Date().toISOString(),
+    };
+    store.plans[planId] = next;
+    await saveStore(store);
+    return patched.nextDone;
   },
 
   async getSettings() {
