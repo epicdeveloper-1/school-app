@@ -5,7 +5,12 @@ import {
 } from '@/lib/due-events'
 import { parseClockTime } from '@/lib/task-time'
 import { planDateRange } from './effort'
-import type { DayAvailability, Plan, PlanSettings } from './types'
+import {
+  SETTINGS_FALLBACKS,
+  type DayAvailability,
+  type Plan,
+  type PlanSettings
+} from './types'
 
 /** Buffer before and after each calendar event (minutes). */
 export const CALENDAR_EVENT_BUFFER_MINUTES = 30
@@ -93,7 +98,8 @@ function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interv
 /**
  * Derive a day's study window from defaults + timed calendar events.
  *
- * - Default horizon: settings.defaultDayStart → defaultDayEnd (1:30pm–10:30pm).
+ * - Default horizon: settings.defaultDayStart → defaultDayEnd (soft fallback
+ *   1:30pm–10:30pm when unset).
  * - Timed events block study for ±30 minutes around them.
  * - If any event starts before the default start (already awake), the horizon
  *   opens at the end of those morning busy blocks (e.g. event until 11:00 →
@@ -105,8 +111,12 @@ export function computeCalendarDayAvailability(
   events: readonly DueEvent[],
   settings: PlanSettings
 ): DayAvailability {
-  const defaultStart = parseClockTime(settings.defaultDayStart ?? '13:30')
-  const defaultEnd = parseClockTime(settings.defaultDayEnd ?? '22:30')
+  const defaultStart = parseClockTime(
+    settings.defaultDayStart ?? SETTINGS_FALLBACKS.defaultDayStart
+  )
+  const defaultEnd = parseClockTime(
+    settings.defaultDayEnd ?? SETTINGS_FALLBACKS.defaultDayEnd
+  )
   if (defaultStart === null || defaultEnd === null || defaultEnd <= defaultStart) {
     return { rest: true, source: 'calendar', freeMinutes: 0 }
   }

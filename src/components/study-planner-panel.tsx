@@ -1519,54 +1519,62 @@ export function StudyPlannerPanel() {
                 Plan settings
               </h2>
               <HelperText className="mt-1 text-sm text-muted-foreground">
-                Safety buffer finishes content before the exam. Complete-by
-                caps the horizon.
+                All optional. Leave blank to generate from the balancer and
+                resource priorities — soft fallbacks fill gaps only when needed.
               </HelperText>
               <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 <div>
-                  <label className={labelClass}>Daily study hours</label>
+                  <label className={labelClass}>
+                    Daily study hours (optional)
+                  </label>
                   <HoursDurationField
-                    value={plan.settings.dailyHours}
-                    allowEmpty={false}
-                    fallback={1}
-                    placeholder="3h"
+                    value={plan.settings.dailyHours ?? undefined}
+                    allowEmpty
+                    placeholder="full window"
                     aria-label="Daily study hours"
                     onChange={(hours) =>
                       updateSettings({
-                        dailyHours: hours ?? 1,
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Session length (minutes)</label>
-                  <input
-                    className={fieldClass}
-                    type="number"
-                    min={15}
-                    step={5}
-                    value={plan.settings.sessionMinutes}
-                    onChange={(e) =>
-                      updateSettings({
-                        sessionMinutes: Number(e.target.value) || 50,
+                        dailyHours: hours ?? null,
                       })
                     }
                   />
                 </div>
                 <div>
                   <label className={labelClass}>
-                    Safety buffer (days before exam)
+                    Session length (minutes, optional)
+                  </label>
+                  <input
+                    className={fieldClass}
+                    type="number"
+                    min={15}
+                    step={5}
+                    value={plan.settings.sessionMinutes ?? ""}
+                    placeholder="50"
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      updateSettings({
+                        sessionMinutes: raw === "" ? null : Number(raw) || null,
+                      });
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>
+                    Safety buffer (days before exam, optional)
                   </label>
                   <input
                     className={fieldClass}
                     type="number"
                     min={0}
-                    value={plan.settings.safetyBufferDays}
-                    onChange={(e) =>
+                    value={plan.settings.safetyBufferDays ?? ""}
+                    placeholder="0"
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
                       updateSettings({
-                        safetyBufferDays: Number(e.target.value) || 0,
-                      })
-                    }
+                        safetyBufferDays:
+                          raw === "" ? null : Number(raw) || 0,
+                      });
+                    }}
                   />
                 </div>
                 <div>
@@ -1586,55 +1594,76 @@ export function StudyPlannerPanel() {
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Default day start</label>
+                  <label className={labelClass}>
+                    Default day start (optional)
+                  </label>
                   <input
                     className={fieldClass}
-                    defaultValue={formatClockTime(
-                      plan.settings.defaultDayStart ?? "09:00",
-                    )}
-                    key={`start-${plan.settings.defaultDayStart}`}
+                    defaultValue={
+                      plan.settings.defaultDayStart
+                        ? formatClockTime(plan.settings.defaultDayStart)
+                        : ""
+                    }
+                    key={`start-${plan.settings.defaultDayStart ?? "empty"}`}
                     placeholder="1:30 PM"
                     aria-label="Default day start"
                     onBlur={(e) => {
-                      const normalized = normalizeClockTime(e.target.value);
+                      const trimmed = e.target.value.trim();
+                      if (!trimmed) {
+                        updateSettings({ defaultDayStart: null });
+                        e.target.value = "";
+                        return;
+                      }
+                      const normalized = normalizeClockTime(trimmed);
                       if (normalized) {
                         updateSettings({ defaultDayStart: normalized });
                       } else {
-                        e.target.value = formatClockTime(
-                          plan.settings.defaultDayStart ?? "09:00",
-                        );
+                        e.target.value = plan.settings.defaultDayStart
+                          ? formatClockTime(plan.settings.defaultDayStart)
+                          : "";
                       }
                     }}
                   />
                 </div>
                 <div>
-                  <label className={labelClass}>Default day end</label>
+                  <label className={labelClass}>
+                    Default day end (optional)
+                  </label>
                   <input
                     className={fieldClass}
-                    defaultValue={formatClockTime(
-                      plan.settings.defaultDayEnd ?? "23:00",
-                    )}
-                    key={`end-${plan.settings.defaultDayEnd}`}
+                    defaultValue={
+                      plan.settings.defaultDayEnd
+                        ? formatClockTime(plan.settings.defaultDayEnd)
+                        : ""
+                    }
+                    key={`end-${plan.settings.defaultDayEnd ?? "empty"}`}
                     placeholder="10:30 PM"
                     aria-label="Default day end"
                     onBlur={(e) => {
-                      const normalized = normalizeClockTime(e.target.value);
+                      const trimmed = e.target.value.trim();
+                      if (!trimmed) {
+                        updateSettings({ defaultDayEnd: null });
+                        e.target.value = "";
+                        return;
+                      }
+                      const normalized = normalizeClockTime(trimmed);
                       if (normalized) {
                         updateSettings({ defaultDayEnd: normalized });
                       } else {
-                        e.target.value = formatClockTime(
-                          plan.settings.defaultDayEnd ?? "23:00",
-                        );
+                        e.target.value = plan.settings.defaultDayEnd
+                          ? formatClockTime(plan.settings.defaultDayEnd)
+                          : "";
                       }
                     }}
                   />
                 </div>
               </div>
               <div className="mt-4">
-                <label className={labelClass}>Rest days</label>
+                <label className={labelClass}>Rest days (optional)</label>
                 <div className="flex flex-wrap gap-3">
                   {WEEKDAYS.map((d) => {
-                    const checked = plan.settings.restWeekdays.includes(d.value);
+                    const restDays = plan.settings.restWeekdays ?? [];
+                    const checked = restDays.includes(d.value);
                     return (
                       <label
                         key={d.value}
@@ -1645,10 +1674,8 @@ export function StudyPlannerPanel() {
                           checked={checked}
                           onChange={() => {
                             const rest = checked
-                              ? plan.settings.restWeekdays.filter(
-                                  (x) => x !== d.value,
-                                )
-                              : [...plan.settings.restWeekdays, d.value];
+                              ? restDays.filter((x) => x !== d.value)
+                              : [...restDays, d.value];
                             updateSettings({
                               restWeekdays: rest as Weekday[],
                             });

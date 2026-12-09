@@ -29,16 +29,19 @@ export interface SubjectEffortCurve {
 }
 
 export interface PlanSettings {
-  dailyHours: number
-  sessionMinutes: number
+  /** Cap study minutes/day. null = use full day window (balancer / calendar). */
+  dailyHours: number | null
+  /** Session block length. null = soft fallback at generate time. */
+  sessionMinutes: number | null
   restWeekdays: Weekday[]
-  safetyBufferDays: number
+  /** Days before exam to finish content. null = no buffer. */
+  safetyBufferDays: number | null
   completeBy: string | null
   startDate: string | null
   /** Default study window start `HH:mm` (used when a day has no override). */
-  defaultDayStart: string
+  defaultDayStart: string | null
   /** Default study window end `HH:mm`. */
-  defaultDayEnd: string
+  defaultDayEnd: string | null
 }
 
 export interface Resource {
@@ -130,15 +133,24 @@ export interface GenerateResult {
   plan?: Plan
 }
 
-export const DEFAULT_SETTINGS: PlanSettings = {
-  dailyHours: 3,
+/** Soft fallbacks used only when generating — not pre-filled in the UI. */
+export const SETTINGS_FALLBACKS = {
   sessionMinutes: 50,
-  restWeekdays: [0],
-  safetyBufferDays: 2,
-  completeBy: null,
-  startDate: null,
+  safetyBufferDays: 0,
   defaultDayStart: '13:30',
   defaultDayEnd: '22:30'
+} as const
+
+/** New plans start with everything blank so Generate leans on balancer + priority. */
+export const DEFAULT_SETTINGS: PlanSettings = {
+  dailyHours: null,
+  sessionMinutes: null,
+  restWeekdays: [],
+  safetyBufferDays: null,
+  completeBy: null,
+  startDate: null,
+  defaultDayStart: null,
+  defaultDayEnd: null
 }
 
 export function createId(prefix = 'id'): string {

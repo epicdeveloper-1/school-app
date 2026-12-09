@@ -236,7 +236,7 @@ export function EffortBalancer({
           selectedDate,
           plan.settings,
           plan.dayAvailability,
-          isRestWeekday(selectedDate, plan.settings.restWeekdays),
+          isRestWeekday(selectedDate, plan.settings.restWeekdays ?? []),
         )
       : 0;
 
@@ -257,11 +257,11 @@ export function EffortBalancer({
           Effort balancer
         </h2>
         <HelperText className="mt-1 text-sm text-muted-foreground">
-          Relative effort over dates drives how Generate splits each day.
-          Generate fills each day from the calendar (default 1:30–10:30 PM,
-          ±30m around events; morning events can open the day earlier). Click a
-          date to lock a manual window. Weight 0 skips that subject until it
-          rises again.
+          Relative effort over dates drives how Generate splits each day —
+          together with resource priority, this is the main input. Generate
+          fills each day from the calendar (soft fallback 1:30–10:30 PM when
+          plan day times are blank, ±30m around events). Click a date to lock
+          a manual window. Weight 0 skips that subject until it rises again.
         </HelperText>
       </div>
 
@@ -349,7 +349,7 @@ export function EffortBalancer({
 
               {/* capacity bars (scheduled overlay) */}
               {dates.map((date, i) => {
-                const rest = isRestWeekday(date, plan.settings.restWeekdays);
+                const rest = isRestWeekday(date, plan.settings.restWeekdays ?? []);
                 const cap = dayCapacityMinutes(
                   date,
                   plan.settings,
@@ -508,8 +508,10 @@ export function EffortBalancer({
                     dayOverride.freeMinutes != null &&
                     ` · calendar free ${Math.round((dayOverride.freeMinutes / 60) * 10) / 10}h`}
                   {dayOverride?.source === "manual" && " · manual lock"}
-                  {isRestWeekday(selectedDate, plan.settings.restWeekdays) &&
-                    " · weekly rest day"}
+                  {isRestWeekday(
+                    selectedDate,
+                    plan.settings.restWeekdays ?? [],
+                  ) && " · weekly rest day"}
                 </p>
 
                 <div className="mt-3 flex items-center gap-2">
@@ -539,16 +541,20 @@ export function EffortBalancer({
                     <ClockField
                       value={
                         dayOverride?.availableFrom ??
-                        plan.settings.defaultDayStart
+                        plan.settings.defaultDayStart ??
+                        ""
                       }
-                      placeholder={formatClockTime(
-                        plan.settings.defaultDayStart,
-                      )}
+                      placeholder={
+                        plan.settings.defaultDayStart
+                          ? formatClockTime(plan.settings.defaultDayStart)
+                          : "1:30 PM"
+                      }
                       aria-label="Available from"
                       onChange={(hhmm) => {
                         const prev =
                           dayOverride?.availableFrom ??
-                          plan.settings.defaultDayStart;
+                          plan.settings.defaultDayStart ??
+                          null;
                         if (hhmm === null) {
                           updateDayAvailability({
                             availableFrom: null,
@@ -569,16 +575,20 @@ export function EffortBalancer({
                     <ClockField
                       value={
                         dayOverride?.availableUntil ??
-                        plan.settings.defaultDayEnd
+                        plan.settings.defaultDayEnd ??
+                        ""
                       }
-                      placeholder={formatClockTime(
-                        plan.settings.defaultDayEnd,
-                      )}
+                      placeholder={
+                        plan.settings.defaultDayEnd
+                          ? formatClockTime(plan.settings.defaultDayEnd)
+                          : "10:30 PM"
+                      }
                       aria-label="Available until"
                       onChange={(hhmm) => {
                         const prev =
                           dayOverride?.availableUntil ??
-                          plan.settings.defaultDayEnd;
+                          plan.settings.defaultDayEnd ??
+                          null;
                         if (hhmm === null) {
                           updateDayAvailability({
                             availableUntil: null,

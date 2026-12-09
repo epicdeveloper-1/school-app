@@ -4,15 +4,16 @@ import {
   hasEffortCurves,
   subjectWeightOnDay
 } from './effort'
-import type {
-  GeneratedSchedule,
-  Plan,
-  PlanSettings,
-  Resource,
-  ScheduleDay,
-  ScheduleSession,
-  Subject,
-  Weekday
+import {
+  SETTINGS_FALLBACKS,
+  type GeneratedSchedule,
+  type Plan,
+  type PlanSettings,
+  type Resource,
+  type ScheduleDay,
+  type ScheduleSession,
+  type Subject,
+  type Weekday
 } from './types'
 
 function parseDate(iso: string): Date {
@@ -126,7 +127,7 @@ function studyDays(plan: Plan, items: WorkItem[]): string[] {
   const days: string[] = []
   for (let cur = start; cur <= end; cur = addDays(cur, 1)) {
     const date = formatDate(cur)
-    const restWd = isRestWeekday(cur, plan.settings.restWeekdays)
+    const restWd = isRestWeekday(cur, plan.settings.restWeekdays ?? [])
     const capacity = dayCapacityMinutes(
       date,
       plan.settings,
@@ -211,7 +212,7 @@ function allocateDay(
   reviewPool: WorkItem[],
   useCurves: boolean
 ): ScheduleSession[] {
-  const restWd = isRestWeekday(parseDate(day), plan.settings.restWeekdays)
+  const restWd = isRestWeekday(parseDate(day), plan.settings.restWeekdays ?? [])
   const budget = dayCapacityMinutes(
     day,
     plan.settings,
@@ -229,7 +230,11 @@ function allocateDay(
       )
     : null
 
-  const block = Math.max(15, plan.settings.sessionMinutes)
+  const sessionMinutes =
+    plan.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes
+  const safetyBuffer =
+    plan.settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays
+  const block = Math.max(15, sessionMinutes)
   const sessions: ScheduleSession[] = []
   let used = 0
   let lastSubjectId: string | null = null
@@ -238,7 +243,7 @@ function allocateDay(
   const nearExamReview =
     items.some((i) => {
       const daysLeft = daysBetween(parseDate(day), parseDate(i.examDate))
-      return daysLeft >= 0 && daysLeft <= plan.settings.safetyBufferDays + 3
+      return daysLeft >= 0 && daysLeft <= safetyBuffer + 3
     }) && reviewPool.length > 0
 
   const reviewBudget = nearExamReview ? Math.min(Math.round(budget * 0.25), block * 2) : 0
@@ -358,6 +363,10 @@ export function generateSchedule(
   const days = studyDays(planCopy, items)
   const reviewPool: WorkItem[] = []
   const scheduleDays: ScheduleDay[] = []
+  const sessionMinutes =
+    planCopy.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes
+  const safetyBuffer =
+    planCopy.settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays
 
   for (const day of days) {
     const remaining = items.reduce((sum, i) => sum + i.remainingMinutes, 0)
@@ -366,7 +375,7 @@ export function generateSchedule(
       // only review sessions on leftover near-exam days
       const hasNearExam = items.some((i) => {
         const daysLeft = daysBetween(parseDate(day), parseDate(i.examDate))
-        return daysLeft >= 0 && daysLeft <= planCopy.settings.safetyBufferDays + 3
+        return daysLeft >= 0 && daysLeft <= safetyBuffer + 3
       })
       if (!hasNearExam) continue
     }
@@ -391,7 +400,7 @@ export function generateSchedule(
       scheduleDays.sort((a, b) => a.date.localeCompare(b.date))
     }
     while (item.remainingMinutes > 0) {
-      const mins = Math.min(planCopy.settings.sessionMinutes, item.remainingMinutes)
+      const mins = Math.min(sessionMinutes, item.remainingMinutes)
       item.remainingMinutes -= mins
       day.sessions.push({
         subjectId: item.subjectId,

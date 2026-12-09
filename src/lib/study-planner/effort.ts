@@ -1,11 +1,12 @@
 import { parseClockTime } from '@/lib/task-time'
-import type {
-  DayAvailability,
-  EffortKeyframe,
-  Plan,
-  PlanSettings,
-  Subject,
-  SubjectEffortCurve
+import {
+  SETTINGS_FALLBACKS,
+  type DayAvailability,
+  type EffortKeyframe,
+  type Plan,
+  type PlanSettings,
+  type Subject,
+  type SubjectEffortCurve
 } from './types'
 
 function parseDate(iso: string): Date {
@@ -39,7 +40,8 @@ function clampWeight(n: number): number {
 /** Effective study deadline (exam − safety buffer, optionally capped by completeBy). */
 export function effectiveDeadline(subject: Subject, settings: PlanSettings): string {
   const exam = parseDate(subject.examDate)
-  const buffered = addDays(exam, -Math.max(0, settings.safetyBufferDays))
+  const bufferDays = Math.max(0, settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays)
+  const buffered = addDays(exam, -bufferDays)
   let deadline = buffered
   if (settings.completeBy) {
     const completeBy = parseDate(settings.completeBy)
@@ -129,8 +131,14 @@ export function dayWindow(
   const override = availability?.[date]
   if (override?.rest) return null
 
-  const fromRaw = override?.availableFrom ?? settings.defaultDayStart ?? '13:30'
-  const untilRaw = override?.availableUntil ?? settings.defaultDayEnd ?? '22:30'
+  const fromRaw =
+    override?.availableFrom ??
+    settings.defaultDayStart ??
+    SETTINGS_FALLBACKS.defaultDayStart
+  const untilRaw =
+    override?.availableUntil ??
+    settings.defaultDayEnd ??
+    SETTINGS_FALLBACKS.defaultDayEnd
   const fromMins = parseClockTime(fromRaw)
   const untilMins = parseClockTime(untilRaw)
   if (fromMins === null || untilMins === null) return null
@@ -164,6 +172,10 @@ export function dayCapacityMinutes(
       ? override.freeMinutes
       : spanMins
   const windowMins = Math.min(spanMins, free)
+  // No dailyHours → use full window (balancer / calendar capacity).
+  if (settings.dailyHours == null || !(settings.dailyHours > 0)) {
+    return Math.max(0, windowMins)
+  }
   const dailyCap = Math.max(0, Math.round(settings.dailyHours * 60))
   return Math.min(dailyCap, windowMins)
 }
@@ -249,17 +261,16 @@ export function removeKeyframe(
 
 /** Normalize plan fields for older saved blobs. */
 export function migratePlanFields(plan: Plan): Plan {
-  // Promote previous built-in defaults (9am–11pm) to the new 1:30pm–10:30pm window.
-  const rawStart = plan.settings.defaultDayStart
-  const rawEnd = plan.settings.defaultDayEnd
-  const defaultDayStart =
-    !rawStart || rawStart === '09:00' ? '13:30' : rawStart
-  const defaultDayEnd =
-    !rawEnd || rawEnd === '23:00' ? '22:30' : rawEnd
+  const s = plan.settings ?? ({} as PlanSettings)
   const settings: PlanSettings = {
-    ...plan.settings,
-    defaultDayStart,
-    defaultDayEnd
+    dailyHours: s.dailyHours ?? null,
+    sessionMinutes: s.sessionMinutes ?? null,
+    restWeekdays: Array.isArray(s.restWeekdays) ? s.restWeekdays : [],
+    safetyBufferDays: s.safetyBufferDays ?? null,
+    completeBy: s.completeBy ?? null,
+    startDate: s.startDate ?? null,
+    defaultDayStart: s.defaultDayStart ?? null,
+    defaultDayEnd: s.defaultDayEnd ?? null
   }
   const dayAvailability = plan.dayAvailability ?? {}
   let effortCurves = plan.effortCurves ?? []
