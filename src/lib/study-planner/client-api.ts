@@ -12,7 +12,6 @@ import { migratePlanFields } from "@/lib/study-planner/effort";
 import {
   DEFAULT_SETTINGS,
   createId,
-  type AppSettings,
   type GenerateResult,
   type Plan,
   type PlanSummary,
@@ -37,10 +36,7 @@ export type StudyPlannerApi = {
   createPlan: (name: string) => Promise<Plan>;
   savePlan: (plan: Plan) => Promise<Plan>;
   deletePlan: (id: string) => Promise<boolean>;
-  getSettings: () => Promise<AppSettings>;
-  setApiKey: (key: string | null) => Promise<AppSettings>;
   generateRules: (plan: Plan) => Promise<GenerateResult>;
-  generateAi: (plan: Plan) => Promise<GenerateResult>;
   exportMarkdown: (plan: Plan) => Promise<StudyExportResult>;
   exportIcs: (plan: Plan) => Promise<StudyExportResult>;
   /** All plans (normalized) — used by the weekly board overlay. */
@@ -129,10 +125,6 @@ function downloadText(filename: string, content: string, mime: string): void {
 function safeFilename(name: string, ext: string): string {
   const base = name.replace(/[^\w\s-]/g, "").trim() || "study-plan";
   return `${base}.${ext}`;
-}
-
-function studyBridge() {
-  return window.weeklyStrategy;
 }
 
 async function withCalendarDayAvailability(plan: Plan): Promise<Plan> {
@@ -267,67 +259,10 @@ export const studyPlannerApi: StudyPlannerApi = {
     return patched.nextDone;
   },
 
-  async getSettings() {
-    const bridge = studyBridge();
-    if (bridge?.studyGetSettings) {
-      return bridge.studyGetSettings();
-    }
-    return { cursorApiKeySet: false };
-  },
-
-  async setApiKey(key) {
-    const bridge = studyBridge();
-    if (!bridge?.studySetApiKey) {
-      throw new Error("Cursor API keys are only available in the desktop app.");
-    }
-    return bridge.studySetApiKey(key);
-  },
-
   async generateRules(plan) {
     const withCalendar = await withCalendarDayAvailability(plan);
     return {
       schedule: generateSchedule(withCalendar, { mode: "rules" }),
-      plan: withCalendar,
-    };
-  },
-
-  async generateAi(plan) {
-    const withCalendar = await withCalendarDayAvailability(plan);
-    const bridge = studyBridge();
-    if (!bridge?.studyGenerateAi) {
-      return {
-        schedule: generateSchedule(withCalendar, {
-          mode: "rules",
-          aiWarning:
-            "AI generate needs the desktop app — showing a rule-based plan.",
-        }),
-        plan: withCalendar,
-      };
-    }
-
-    const result = await bridge.studyGenerateAi(withCalendar);
-    if (!result.ok || !result.enhance) {
-      return {
-        schedule: generateSchedule(withCalendar, {
-          mode: "rules",
-          aiWarning:
-            result.warning ||
-            "AI enhance failed — showing a rule-based plan.",
-        }),
-        plan: withCalendar,
-      };
-    }
-
-    const schedule = generateSchedule(withCalendar, {
-      mode: "ai",
-      resourceOrders: result.enhance.resourceOrders,
-      priorityTweaks: result.enhance.priorityTweaks,
-      clarifications: result.enhance.clarifications,
-      rationale: result.enhance.rationale,
-    });
-    return {
-      schedule,
-      clarifications: result.enhance.clarifications,
       plan: withCalendar,
     };
   },

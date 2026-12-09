@@ -126,17 +126,6 @@ export interface PlanSummary {
   examSoonest: string | null
 }
 
-export interface AppSettings {
-  cursorApiKeySet: boolean
-}
-
-export interface AiEnhanceResult {
-  resourceOrders: Record<string, string[]>
-  priorityTweaks: Record<string, number>
-  clarifications: string[]
-  rationale: string
-}
-
 export interface GenerateResult {
   schedule: GeneratedSchedule
   clarifications?: string[]

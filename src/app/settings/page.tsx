@@ -5,7 +5,6 @@ import { SettingsIntro, SiteFooter } from "@/components/profile-copy";
 import { BoardSettingsPanel } from "@/components/board-settings-panel";
 import { CalendarSettingsPanel } from "@/components/calendar-settings-panel";
 import { DisplaySettingsPanel } from "@/components/display-settings-panel";
-import { StudyPlannerSettingsPanel } from "@/components/study-planner-settings-panel";
 import { TagSettingsPanel } from "@/components/tag-settings-panel";
 import { HelperText } from "@/components/helper-text";
 
@@ -55,7 +54,6 @@ export default function SettingsPage() {
           <BoardSettingsPanel />
           <CalendarSettingsPanel />
           <TagSettingsPanel />
-          <StudyPlannerSettingsPanel />
         </div>
       </main>
 

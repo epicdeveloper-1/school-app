@@ -20,7 +20,6 @@ import {
 } from "@/lib/study-planner/priority";
 import {
   createId,
-  type AppSettings,
   type DayAvailability,
   type MiscResource,
   type Plan,
@@ -235,9 +234,6 @@ export function StudyPlannerPanel() {
   const [view, setView] = useState<View>("home");
   const [summaries, setSummaries] = useState<PlanSummary[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [appSettings, setAppSettings] = useState<AppSettings>({
-    cursorApiKeySet: false,
-  });
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(
     null,
   );
@@ -271,12 +267,8 @@ export function StudyPlannerPanel() {
   }, [plan?.subjects]);
 
   const refreshHome = useCallback(async () => {
-    const [list, settings] = await Promise.all([
-      studyPlannerApi.listPlans(),
-      studyPlannerApi.getSettings(),
-    ]);
+    const list = await studyPlannerApi.listPlans();
     setSummaries(list);
-    setAppSettings(settings);
   }, []);
 
   useEffect(() => {
@@ -832,7 +824,7 @@ export function StudyPlannerPanel() {
     persist(next);
   }
 
-  async function generate(mode: "rules" | "ai") {
+  async function generate() {
     const current = planRef.current;
     if (!current) return;
     if (current.subjects.length === 0) {
@@ -840,25 +832,16 @@ export function StudyPlannerPanel() {
       return;
     }
     setBusy(true);
-    setStatus(mode === "ai" ? "Enhancing with Cursor…" : "Generating…");
+    setStatus("Generating…");
     try {
-      const result =
-        mode === "ai"
-          ? await studyPlannerApi.generateAi(current)
-          : await studyPlannerApi.generateRules(current);
+      const result = await studyPlannerApi.generateRules(current);
       const base = result.plan ?? planRef.current!;
       persist({
         ...base,
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
-      if (result.schedule.aiWarning) {
-        setStatus(result.schedule.aiWarning);
-      } else if (result.clarifications?.length) {
-        setStatus(null);
-      } else {
-        setStatus(mode === "ai" ? "AI plan ready." : "Plan ready.");
-      }
+      setStatus("Plan ready.");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Generate failed");
     } finally {
@@ -1113,24 +1096,11 @@ export function StudyPlannerPanel() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className={btnClass}
-                disabled={busy}
-                onClick={() => void generate("rules")}
-              >
-                Generate
-              </button>
-              <button
-                type="button"
                 className={btnPrimaryClass}
                 disabled={busy}
-                onClick={() => void generate("ai")}
-                title={
-                  appSettings.cursorApiKeySet
-                    ? "One light Cursor call"
-                    : "Needs API key in app Settings"
-                }
+                onClick={() => void generate()}
               >
-                Generate with AI
+                Generate
               </button>
             </div>
           </div>
