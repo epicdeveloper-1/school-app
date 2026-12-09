@@ -227,20 +227,40 @@ export function setKeyframe(
   date: string,
   weight: number
 ): SubjectEffortCurve[] {
-  const w = clampWeight(weight)
+  return setKeyframes(curves, subjectId, [{ date, weight }])
+}
+
+/** Upsert multiple keyframes on a subject curve in one pass. */
+export function setKeyframes(
+  curves: SubjectEffortCurve[],
+  subjectId: string,
+  updates: { date: string; weight: number }[]
+): SubjectEffortCurve[] {
+  if (updates.length === 0) return curves
+  const byDate = new Map<string, number>()
+  for (const u of updates) {
+    byDate.set(u.date, clampWeight(u.weight))
+  }
   let found = false
   const next = curves.map((c) => {
     if (c.subjectId !== subjectId) return c
     found = true
     const keyframes = [...c.keyframes]
-    const idx = keyframes.findIndex((k) => k.date === date)
-    if (idx >= 0) keyframes[idx] = { date, weight: w }
-    else keyframes.push({ date, weight: w })
+    for (const [date, weight] of byDate) {
+      const idx = keyframes.findIndex((k) => k.date === date)
+      if (idx >= 0) keyframes[idx] = { date, weight }
+      else keyframes.push({ date, weight })
+    }
     keyframes.sort((a, b) => a.date.localeCompare(b.date))
     return { ...c, keyframes }
   })
   if (!found) {
-    next.push({ subjectId, keyframes: [{ date, weight: w }] })
+    next.push({
+      subjectId,
+      keyframes: [...byDate.entries()]
+        .map(([date, weight]) => ({ date, weight }))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    })
   }
   return next
 }

@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { HelperText } from "@/components/helper-text";
 import { asManualAvailability } from "@/lib/study-planner/calendar-availability";
 import {
@@ -9,9 +15,9 @@ import {
   removeKeyframe,
   seedEffortCurves,
   setKeyframe,
+  setKeyframes,
   subjectWeightOnDay,
   syncEffortCurves,
-  weightOnDay,
 } from "@/lib/study-planner/effort";
 import type {
   DayAvailability,
@@ -23,6 +29,28 @@ import {
   formatClockTime,
   normalizeClockTime,
 } from "@/lib/task-time";
+
+const DRAG_MOVE_THRESHOLD_PX = 3;
+const WEIGHT_SNAP = 0.05;
+
+function snapWeight(n: number): number {
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n / WEIGHT_SNAP) * WEIGHT_SNAP;
+}
+
+function clientToSvg(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } {
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return { x: 0, y: 0 };
+  const p = pt.matrixTransform(ctm.inverse());
+  return { x: p.x, y: p.y };
+}
 
 const fieldClass =
   "w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
@@ -119,6 +147,16 @@ type EffortBalancerProps = {
   }) => void;
 };
 
+type DotDragState = {
+  subjectId: string;
+  dates: string[];
+  originWeights: Record<string, number>;
+  startSvgY: number;
+  scaleMax: number;
+  pointerId: number;
+  moved: boolean;
+};
+
 export function EffortBalancer({
   plan,
   subjectColors,
@@ -126,12 +164,20 @@ export function EffortBalancer({
 }: EffortBalancerProps) {
   const dates = useMemo(() => planDateRange(plan), [plan]);
   const curves = plan.effortCurves ?? [];
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<DotDragState | null>(null);
+  const dragWeightsRef = useRef<Record<string, number> | null>(null);
 
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedDates, setSelectedDates] = useState<string[]>([]);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(
     plan.subjects[0]?.id ?? null,
   );
   const [weightDraft, setWeightDraft] = useState("1");
+  const [dragWeights, setDragWeights] = useState<Record<string, number> | null>(
+    null,
+  );
+  const [dragging, setDragging] = useState(false);
 
   const scheduledByDay = useMemo(() => {
     const map = new Map<string, Map<string, number>>();
@@ -145,16 +191,25 @@ export function EffortBalancer({
     return map;
   }, [plan.generatedSchedule]);
 
+  const dragSubjectId = dragRef.current?.subjectId ?? selectedSubjectId;
+
   const maxWeight = useMemo(() => {
     let max = 1;
     for (const date of dates) {
       for (const subject of plan.subjects) {
-        const w = subjectWeightOnDay(curves, subject.id, date);
+        let w = subjectWeightOnDay(curves, subject.id, date);
+        if (
+          dragWeights &&
+          dragSubjectId === subject.id &&
+          dragWeights[date] != null
+        ) {
+          w = dragWeights[date];
+        }
         if (w > max) max = w;
       }
     }
     return max;
-  }, [curves, dates, plan.subjects]);
+  }, [curves, dates, plan.subjects, dragWeights, dragSubjectId]);
 
   const chartW = 720;
   const chartH = 220;
@@ -182,11 +237,150 @@ export function EffortBalancer({
     );
   }
 
-  function selectDate(date: string) {
+  function weightForSubjectDay(subjectId: string, date: string): number {
+    const activeDragSubject = dragRef.current?.subjectId ?? selectedSubjectId;
+    if (
+      dragWeights &&
+      activeDragSubject === subjectId &&
+      dragWeights[date] != null
+    ) {
+      return dragWeights[date];
+    }
+    return subjectWeightOnDay(curves, subjectId, date);
+  }
+
+  function selectDate(date: string, subjectId = selectedSubjectId) {
     setSelectedDate(date);
-    if (selectedSubjectId) {
-      const w = subjectWeightOnDay(curves, selectedSubjectId, date);
+    if (subjectId) {
+      const w = weightForSubjectDay(subjectId, date);
       setWeightDraft(String(Math.round(w * 100) / 100));
+    }
+  }
+
+  function beginDotPointer(
+    e: ReactPointerEvent<SVGCircleElement>,
+    subjectId: string,
+    date: string,
+  ) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const sameSubject = selectedSubjectId === subjectId;
+    setSelectedSubjectId(subjectId);
+
+    if (e.shiftKey) {
+      setSelectedDates((prev) => {
+        const base = sameSubject ? prev : [];
+        const next = base.includes(date)
+          ? base.filter((d) => d !== date)
+          : [...base, date].sort();
+        return next;
+      });
+      selectDate(date, subjectId);
+      return;
+    }
+
+    const group =
+      sameSubject && selectedDates.includes(date) && selectedDates.length > 0
+        ? selectedDates
+        : [date];
+    if (!sameSubject || !selectedDates.includes(date)) {
+      setSelectedDates([date]);
+    }
+    selectDate(date, subjectId);
+
+    const { y } = clientToSvg(svg, e.clientX, e.clientY);
+    const originWeights: Record<string, number> = {};
+    for (const d of group) {
+      originWeights[d] = subjectWeightOnDay(curves, subjectId, d);
+    }
+
+    const state: DotDragState = {
+      subjectId,
+      dates: group,
+      originWeights,
+      startSvgY: y,
+      scaleMax: Math.max(maxWeight, 1),
+      pointerId: e.pointerId,
+      moved: false,
+    };
+    dragRef.current = state;
+    dragWeightsRef.current = { ...originWeights };
+    setDragging(true);
+    setDragWeights({ ...originWeights });
+    svg.setPointerCapture(e.pointerId);
+  }
+
+  function onSvgPointerMove(e: ReactPointerEvent<SVGSVGElement>) {
+    const drag = dragRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const { y } = clientToSvg(svg, e.clientX, e.clientY);
+    const dy = drag.startSvgY - y;
+    if (
+      !drag.moved &&
+      Math.abs(dy) * (svg.getBoundingClientRect().height / chartH) <
+        DRAG_MOVE_THRESHOLD_PX
+    ) {
+      return;
+    }
+    drag.moved = true;
+    const deltaW = (dy / plotH) * drag.scaleMax;
+    const next: Record<string, number> = {};
+    for (const date of drag.dates) {
+      next[date] = snapWeight(drag.originWeights[date] + deltaW);
+    }
+    dragWeightsRef.current = next;
+    setDragWeights(next);
+    const focus =
+      selectedDate && next[selectedDate] != null
+        ? selectedDate
+        : drag.dates[0];
+    if (focus != null) {
+      setWeightDraft(String(Math.round(next[focus] * 100) / 100));
+    }
+  }
+
+  function endDotPointer(e: ReactPointerEvent<SVGSVGElement>) {
+    const drag = dragRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const svg = svgRef.current;
+    if (svg?.hasPointerCapture(e.pointerId)) {
+      svg.releasePointerCapture(e.pointerId);
+    }
+
+    const preview = dragWeightsRef.current;
+    dragRef.current = null;
+    dragWeightsRef.current = null;
+    setDragging(false);
+    setDragWeights(null);
+
+    if (!drag.moved || !preview) {
+      selectDate(drag.dates[0] ?? selectedDate, drag.subjectId);
+      return;
+    }
+
+    const updates = drag.dates.map((date) => ({
+      date,
+      weight: preview[date] ?? drag.originWeights[date] ?? 0,
+    }));
+    onChange({
+      effortCurves: setKeyframes(curves, drag.subjectId, updates),
+    });
+    const focus =
+      selectedDate && preview[selectedDate] != null
+        ? selectedDate
+        : drag.dates[0];
+    if (focus != null) {
+      setWeightDraft(
+        String(Math.round((preview[focus] ?? 0) * 100) / 100),
+      );
     }
   }
 
@@ -258,10 +452,11 @@ export function EffortBalancer({
         </h2>
         <HelperText className="mt-1 text-sm text-muted-foreground">
           Relative effort over dates drives how Generate splits each day —
-          together with resource priority, this is the main input. Generate
-          fills each day from the calendar (soft fallback 1:30–10:30 PM when
-          plan day times are blank, ±30m around events). Click a date to lock
-          a manual window. Weight 0 skips that subject until it rises again.
+          together with resource priority, this is the main input. Drag a
+          day&apos;s dot up or down the scale to set weight; Shift-click
+          several dots, then drag any of them to move the group together.
+          Click a date column to lock a manual window. Weight 0 skips that
+          subject until it rises again.
         </HelperText>
       </div>
 
@@ -286,6 +481,7 @@ export function EffortBalancer({
                   }`}
                   onClick={() => {
                     setSelectedSubjectId(s.id);
+                    setSelectedDates([]);
                     if (selectedDate) {
                       const w = subjectWeightOnDay(curves, s.id, selectedDate);
                       setWeightDraft(String(Math.round(w * 100) / 100));
@@ -315,10 +511,16 @@ export function EffortBalancer({
 
           <div className="overflow-x-auto rounded-xl border border-border/70 bg-white/80 p-3">
             <svg
+              ref={svgRef}
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className="h-auto w-full min-w-[560px]"
+              className={`h-auto w-full min-w-[560px] ${
+                dragging ? "cursor-ns-resize select-none" : ""
+              }`}
               role="img"
               aria-label="Relative effort by subject over dates"
+              onPointerMove={onSvgPointerMove}
+              onPointerUp={endDotPointer}
+              onPointerCancel={endDotPointer}
             >
               {/* grid */}
               {[0, 0.25, 0.5, 0.75, 1].map((t) => {
@@ -417,13 +619,13 @@ export function EffortBalancer({
                 );
               })}
 
-              {/* effort polylines */}
+              {/* effort polylines + one draggable/selectable dot per day */}
               {plan.subjects.map((subject, si) => {
                 const color = colorFor(subject.id, si);
-                const curve = curves.find((c) => c.subjectId === subject.id);
+                const active = selectedSubjectId === subject.id;
                 const points = dates
                   .map((date, i) => {
-                    const w = weightOnDay(curve, date);
+                    const w = weightForSubjectDay(subject.id, date);
                     return `${xForIndex(i)},${yForWeight(w)}`;
                   })
                   .join(" ");
@@ -432,38 +634,48 @@ export function EffortBalancer({
                     <polyline
                       fill="none"
                       stroke={color}
-                      strokeWidth={
-                        selectedSubjectId === subject.id ? 2.5 : 1.75
-                      }
+                      strokeWidth={active ? 2.5 : 1.75}
                       strokeOpacity={
-                        selectedSubjectId && selectedSubjectId !== subject.id
-                          ? 0.35
-                          : 0.95
+                        selectedSubjectId && !active ? 0.35 : 0.95
                       }
                       points={points}
                       className="pointer-events-none"
                     />
-                    {(curve?.keyframes ?? []).map((k) => {
-                      const idx = dates.indexOf(k.date);
-                      if (idx < 0) return null;
+                    {dates.map((date, i) => {
+                      const w = weightForSubjectDay(subject.id, date);
+                      const multi = active && selectedDates.includes(date);
+                      const r = active ? (multi ? 5.5 : 4.5) : 2.75;
                       return (
                         <circle
-                          key={`${subject.id}-${k.date}`}
-                          cx={xForIndex(idx)}
-                          cy={yForWeight(k.weight)}
-                          r={selectedSubjectId === subject.id ? 4.5 : 3.5}
+                          key={`${subject.id}-${date}`}
+                          cx={xForIndex(i)}
+                          cy={yForWeight(w)}
+                          r={r}
                           fill={color}
-                          stroke="#fff"
-                          strokeWidth={1.5}
-                          className="cursor-pointer"
+                          stroke={multi ? "#111827" : "#fff"}
+                          strokeWidth={multi ? 2 : 1.25}
+                          opacity={
+                            selectedSubjectId && !active ? 0.35 : 1
+                          }
+                          className={
+                            active ? "cursor-ns-resize" : "cursor-pointer"
+                          }
+                          style={{ touchAction: "none" }}
+                          onPointerDown={(e) =>
+                            beginDotPointer(e, subject.id, date)
+                          }
                           onClick={(e) => {
+                            // Selection handled in pointerdown; keep click
+                            // from bubbling to the day-column hit target.
                             e.stopPropagation();
-                            setSelectedSubjectId(subject.id);
-                            selectDate(k.date);
                           }}
                         >
                           <title>
-                            {subject.name}: {k.weight} on {formatShort(k.date)}
+                            {subject.name}: {Math.round(w * 100) / 100} on{" "}
+                            {formatShort(date)}
+                            {active
+                              ? " — drag to set; Shift-click to multi-select"
+                              : ""}
                           </title>
                         </circle>
                       );
@@ -637,8 +849,9 @@ export function EffortBalancer({
                   Relative effort
                 </h3>
                 <HelperText className="mt-1 text-sm text-muted-foreground">
-                  Sets a keyframe for the selected subject on this date.
-                  Values are relative — 2 vs 1 means twice the share that day.
+                  Dragging a day dot (or setting weight here) writes a keyframe
+                  for that date. Values are relative — 2 vs 1 means twice the
+                  share that day.
                 </HelperText>
                 <div className="mt-3">
                   <label className={labelClass}>
