@@ -227,14 +227,19 @@ export function EffortBalancer({
     return max;
   }, [curves, dates, plan.subjects, dragWeights, dragSubjectId]);
 
-  const chartW = 720;
   const chartH = 220;
   const padL = 36;
   const padR = 12;
   const padT = 16;
   const padB = 36;
-  const plotW = chartW - padL - padR;
+  /** Keep each day wide enough to select/drag; longer horizons scroll. */
+  const PX_PER_DAY = 36;
   const plotH = chartH - padT - padB;
+  const plotW = Math.max(
+    720 - padL - padR,
+    Math.max(dates.length - 1, 1) * PX_PER_DAY,
+  );
+  const chartW = padL + padR + plotW;
 
   function xForIndex(i: number): number {
     if (dates.length <= 1) return padL + plotW / 2;
@@ -477,8 +482,9 @@ export function EffortBalancer({
       : 0;
 
   const tickDates = useMemo(() => {
-    if (dates.length <= 8) return dates;
-    const step = Math.ceil(dates.length / 7);
+    // Aim for a label about every 3–4 day columns on wide scrollable charts.
+    if (dates.length <= 12) return dates;
+    const step = Math.max(2, Math.round(108 / PX_PER_DAY));
     const ticks: string[] = [];
     for (let i = 0; i < dates.length; i += step) ticks.push(dates[i]);
     const last = dates[dates.length - 1];
@@ -562,7 +568,9 @@ export function EffortBalancer({
             <svg
               ref={svgRef}
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className={`h-auto w-full min-w-[560px] ${
+              width={chartW}
+              height={chartH}
+              className={`block max-w-none ${
                 dragging ? "cursor-ns-resize select-none" : ""
               }`}
               role="img"

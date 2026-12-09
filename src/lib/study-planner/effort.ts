@@ -56,12 +56,12 @@ export function planStartDate(settings: PlanSettings, today = new Date()): strin
   return toIso(today)
 }
 
-/** Latest effective deadline across subjects (or start+14 if none). */
+/** Latest exam date across subjects (or start+14 if none). */
 export function planEndDate(plan: Plan, today = new Date()): string {
   const start = parseDate(planStartDate(plan.settings, today))
   let end = start
   for (const subject of plan.subjects) {
-    const d = parseDate(effectiveDeadline(subject, plan.settings))
+    const d = parseDate(subject.examDate)
     if (d > end) end = d
   }
   if (plan.subjects.length === 0) {
