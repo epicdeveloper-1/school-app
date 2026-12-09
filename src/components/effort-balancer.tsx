@@ -8,7 +8,12 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { HelperText } from "@/components/helper-text";
-import { asManualAvailability } from "@/lib/study-planner/calendar-availability";
+import { listDueEvents, type DueEvent } from "@/lib/due-events";
+import {
+  applyCalendarAvailability,
+  asManualAvailability,
+  computeCalendarDayAvailability,
+} from "@/lib/study-planner/calendar-availability";
 import {
   dayCapacityMinutes,
   planDateRange,
@@ -178,6 +183,17 @@ export function EffortBalancer({
     null,
   );
   const [dragging, setDragging] = useState(false);
+  const [calendarEvents, setCalendarEvents] = useState<DueEvent[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listDueEvents().then((events) => {
+      if (!cancelled) setCalendarEvents(events);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const scheduledByDay = useMemo(() => {
     const map = new Map<string, Map<string, number>>();
@@ -421,15 +437,41 @@ export function EffortBalancer({
     onChange({ effortCurves: syncEffortCurves(plan) });
   }
 
-  const dayOverride = selectedDate
+  function refreshFromCalendar() {
+    onChange({
+      dayAvailability: applyCalendarAvailability(plan, calendarEvents),
+    });
+  }
+
+  const storedDay = selectedDate
     ? plan.dayAvailability?.[selectedDate]
     : undefined;
+  const calendarDay = useMemo(() => {
+    if (!selectedDate) return undefined;
+    return computeCalendarDayAvailability(
+      selectedDate,
+      calendarEvents,
+      plan.settings,
+    );
+  }, [selectedDate, calendarEvents, plan.settings]);
+
+  // Manual locks win; otherwise live-compute from calendar (not stale Generate).
+  const dayOverride =
+    storedDay?.source === "manual" ? storedDay : calendarDay ?? storedDay;
+  const availabilityForCapacity = useMemo(() => {
+    const base = { ...(plan.dayAvailability ?? {}) };
+    if (selectedDate && dayOverride && storedDay?.source !== "manual") {
+      base[selectedDate] = dayOverride;
+    }
+    return base;
+  }, [plan.dayAvailability, selectedDate, dayOverride, storedDay?.source]);
+
   const capacity =
     selectedDate != null
       ? dayCapacityMinutes(
           selectedDate,
           plan.settings,
-          plan.dayAvailability,
+          availabilityForCapacity,
           isRestWeekday(selectedDate, plan.settings.restWeekdays ?? []),
         )
       : 0;
@@ -506,6 +548,13 @@ export function EffortBalancer({
               onClick={ensureSynced}
             >
               Sync missing
+            </button>
+            <button
+              type="button"
+              className={btnGhostClass}
+              onClick={refreshFromCalendar}
+            >
+              Refresh from calendar
             </button>
           </div>
 
@@ -817,7 +866,7 @@ export function EffortBalancer({
                     />
                   </div>
                 </div>
-                <div className="mt-3">
+                <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     type="button"
                     className={btnGhostClass}
@@ -825,6 +874,20 @@ export function EffortBalancer({
                   >
                     Clear day override
                   </button>
+                  {storedDay?.source === "manual" && (
+                    <button
+                      type="button"
+                      className={btnGhostClass}
+                      onClick={() => {
+                        if (!selectedDate || !calendarDay) return;
+                        const next = { ...(plan.dayAvailability ?? {}) };
+                        next[selectedDate] = calendarDay;
+                        onChange({ dayAvailability: next });
+                      }}
+                    >
+                      Use calendar for this day
+                    </button>
+                  )}
                 </div>
 
                 {scheduledByDay.get(selectedDate) && (

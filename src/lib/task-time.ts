@@ -87,7 +87,8 @@ export function parseClockTime(input: string): number | null {
     return h * 60 + m;
   }
 
-  const twentyFour = raw.match(/^(\d{1,2}):(\d{2})$/);
+  // Accept `H:mm` or `H:mm:ss` (some browsers' <input type="time">).
+  const twentyFour = raw.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (twentyFour) {
     const h = Number(twentyFour[1]);
     const m = Number(twentyFour[2]);

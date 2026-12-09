@@ -65,15 +65,21 @@ function subtractBusy(window: Interval, busy: Interval[]): Interval[] {
 }
 
 function eventBusyInterval(event: DueEventInstance): Interval | null {
-  const startRaw = event.startTime
-  if (!startRaw) return null
-  const start = parseClockTime(startRaw)
-  if (start === null) return null
+  const startParsed = event.startTime ? parseClockTime(event.startTime) : null
+  const endParsed = event.endTime ? parseClockTime(event.endTime) : null
+  if (startParsed === null && endParsed === null) return null
 
-  let end: number | null = event.endTime ? parseClockTime(event.endTime) : null
-  if (end === null) {
+  let start = startParsed
+  let end = endParsed
+  // End-only (or start-only) still counts — e.g. "until 11:15".
+  if (start === null && end !== null) {
+    start = Math.max(0, end - DEFAULT_EVENT_DURATION_MINUTES)
+  }
+  if (end === null && start !== null) {
     end = start + DEFAULT_EVENT_DURATION_MINUTES
   }
+  if (start === null || end === null) return null
+
   // Overnight end on same calendar cell — treat as end of day for that date.
   if (end <= start) end = 24 * 60
 
@@ -122,7 +128,12 @@ export function computeCalendarDayAvailability(
   }
 
   const busy = busyIntervalsForDate(events, date)
-  const morningBusy = busy.filter((b) => b.start < defaultStart)
+  // Already-awake rule: any busy block that begins before the default start
+  // (including "until 11:15" morning events) opens the day at that block's
+  // buffered end — e.g. ends 11:15 → study from 11:45.
+  const morningBusy = busy.filter(
+    (b) => b.start < defaultStart || b.end <= defaultStart
+  )
 
   let horizonStart = defaultStart
   if (morningBusy.length > 0) {
@@ -163,13 +174,8 @@ export function computeCalendarDayAvailability(
 }
 
 function isManualOverride(day: DayAvailability | undefined): boolean {
-  if (!day) return false
-  if (day.source === 'manual') return true
-  // Legacy overrides (no source) that the user set before calendar fill.
-  if (day.source == null && (day.rest || day.availableFrom || day.availableUntil)) {
-    return true
-  }
-  return false
+  // Only explicit Balancer locks survive Generate. Legacy / calendar rows refresh.
+  return day?.source === 'manual'
 }
 
 /**
