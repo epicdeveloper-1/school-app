@@ -245,9 +245,11 @@ export function StudyPlannerPanel() {
     useState<GenerateProgress | null>(null);
   const [newPlanName, setNewPlanName] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"list" | "week">("list");
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [subjectDraft, setSubjectDraft] = useState<Subject | null>(null);
   const planRef = useRef<Plan | null>(null);
   const subjectDraftRef = useRef<Subject | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const savingRef = useRef(false);
   const needsResaveRef = useRef(false);
   const priorityUndoRef = useRef<{
@@ -303,6 +305,24 @@ export function StudyPlannerPanel() {
       });
     });
   }, []);
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      const root = exportMenuRef.current;
+      if (!root || root.contains(event.target as Node)) return;
+      setExportMenuOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setExportMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [exportMenuOpen]);
 
   const selectedSubject = useMemo(
     () => plan?.subjects.find((s) => s.id === selectedSubjectId) ?? null,
@@ -881,12 +901,14 @@ export function StudyPlannerPanel() {
 
   async function exportMd() {
     if (!plan) return;
+    setExportMenuOpen(false);
     const res = await studyPlannerApi.exportMarkdown(plan);
     if (res.ok) setStatus("Exported Markdown");
   }
 
   async function exportIcs() {
     if (!plan) return;
+    setExportMenuOpen(false);
     const res = await studyPlannerApi.exportIcs(plan);
     if (res.ok) setStatus("Exported calendar");
   }
@@ -1974,22 +1996,41 @@ export function StudyPlannerPanel() {
                   >
                     {plan.showOnBoard ? "On board" : "Add to board"}
                   </button>
-                  <button
-                    type="button"
-                    className={btnClass}
-                    disabled={!plan.generatedSchedule}
-                    onClick={() => void exportMd()}
-                  >
-                    Export MD
-                  </button>
-                  <button
-                    type="button"
-                    className={btnClass}
-                    disabled={!plan.generatedSchedule}
-                    onClick={() => void exportIcs()}
-                  >
-                    Export ICS
-                  </button>
+                  <div className="relative" ref={exportMenuRef}>
+                    <button
+                      type="button"
+                      className={btnClass}
+                      disabled={!plan.generatedSchedule}
+                      aria-expanded={exportMenuOpen}
+                      aria-haspopup="menu"
+                      onClick={() => setExportMenuOpen((open) => !open)}
+                    >
+                      Export
+                    </button>
+                    {exportMenuOpen && plan.generatedSchedule ? (
+                      <div
+                        role="menu"
+                        className="absolute right-0 z-20 mt-1 min-w-[10.5rem] overflow-hidden rounded-md border border-border bg-white py-1 shadow-md"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="block w-full px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-muted"
+                          onClick={() => void exportMd()}
+                        >
+                          Markdown (.md)
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="block w-full px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-muted"
+                          onClick={() => void exportIcs()}
+                        >
+                          Calendar (.ics)
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 
