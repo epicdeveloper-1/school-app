@@ -1,11 +1,13 @@
 import {
-  eventsForDate,
+  expandEventInstances,
+  eventCoversDate,
   type DueEvent,
   type DueEventInstance
 } from '@/lib/due-events'
 import { parseClockTime } from '@/lib/task-time'
 import { planDateRange } from './effort'
 import {
+  MAX_PLAN_HORIZON_DAYS,
   SETTINGS_FALLBACKS,
   type DayAvailability,
   type Plan,
@@ -91,14 +93,18 @@ function eventBusyInterval(event: DueEventInstance): Interval | null {
   return buffered
 }
 
-function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interval[] {
-  const instances = eventsForDate(events, date)
+function busyIntervalsForInstances(instances: readonly DueEventInstance[]): Interval[] {
   const busy: Interval[] = []
   for (const inst of instances) {
     const interval = eventBusyInterval(inst)
     if (interval) busy.push(interval)
   }
   return mergeIntervals(busy)
+}
+
+function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interval[] {
+  const instances = expandEventInstances(events).filter((e) => eventCoversDate(e, date))
+  return busyIntervalsForInstances(instances)
 }
 
 /**
@@ -115,7 +121,9 @@ function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interv
 export function computeCalendarDayAvailability(
   date: string,
   events: readonly DueEvent[],
-  settings: PlanSettings
+  settings: PlanSettings,
+  /** Optional pre-indexed instances for this date (avoids re-expanding). */
+  instancesForDate?: readonly DueEventInstance[]
 ): DayAvailability {
   const defaultStart = parseClockTime(
     settings.defaultDayStart ?? SETTINGS_FALLBACKS.defaultDayStart
@@ -127,7 +135,10 @@ export function computeCalendarDayAvailability(
     return { rest: true, source: 'calendar', freeMinutes: 0 }
   }
 
-  const busy = busyIntervalsForDate(events, date)
+  const busy =
+    instancesForDate != null
+      ? busyIntervalsForInstances(instancesForDate)
+      : busyIntervalsForDate(events, date)
   // Already-awake rule: any busy block that begins before the default start
   // (including "until 11:15" morning events) opens the day at that block's
   // buffered end — e.g. ends 11:15 → study from 11:45.
@@ -186,14 +197,22 @@ export function applyCalendarAvailability(
   plan: Plan,
   events: readonly DueEvent[]
 ): Record<string, DayAvailability> {
-  const dates = planDateRange(plan)
+  const dates = planDateRange(plan).slice(0, MAX_PLAN_HORIZON_DAYS)
   const next: Record<string, DayAvailability> = {
     ...(plan.dayAvailability ?? {})
   }
+  // Expand once; multi-day events must still match via eventCoversDate.
+  const allInstances = expandEventInstances(events)
 
   for (const date of dates) {
     if (isManualOverride(next[date])) continue
-    next[date] = computeCalendarDayAvailability(date, events, plan.settings)
+    const forDate = allInstances.filter((e) => eventCoversDate(e, date))
+    next[date] = computeCalendarDayAvailability(
+      date,
+      events,
+      plan.settings,
+      forDate
+    )
   }
 
   // Drop pure-default calendar rows that match settings with full window and

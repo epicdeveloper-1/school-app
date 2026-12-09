@@ -12,6 +12,7 @@ import { migratePlanFields } from "@/lib/study-planner/effort";
 import {
   DEFAULT_SETTINGS,
   createId,
+  type GenerateProgress,
   type GenerateResult,
   type Plan,
   type PlanSummary,
@@ -36,7 +37,10 @@ export type StudyPlannerApi = {
   createPlan: (name: string) => Promise<Plan>;
   savePlan: (plan: Plan) => Promise<Plan>;
   deletePlan: (id: string) => Promise<boolean>;
-  generateRules: (plan: Plan) => Promise<GenerateResult>;
+  generateRules: (
+    plan: Plan,
+    onProgress?: (progress: GenerateProgress) => void,
+  ) => Promise<GenerateResult>;
   exportMarkdown: (plan: Plan) => Promise<StudyExportResult>;
   exportIcs: (plan: Plan) => Promise<StudyExportResult>;
   /** All plans (normalized) — used by the weekly board overlay. */
@@ -127,8 +131,29 @@ function safeFilename(name: string, ext: string): string {
   return `${base}.${ext}`;
 }
 
-async function withCalendarDayAvailability(plan: Plan): Promise<Plan> {
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function withCalendarDayAvailability(
+  plan: Plan,
+  onProgress?: (progress: GenerateProgress) => void,
+): Promise<Plan> {
+  onProgress?.({
+    phase: "calendar",
+    message: "Reading calendar…",
+    current: 0,
+    total: 1,
+  });
+  await yieldToUi();
   const events = await listDueEvents();
+  onProgress?.({
+    phase: "calendar",
+    message: "Applying calendar availability…",
+    current: 1,
+    total: 1,
+  });
+  await yieldToUi();
   return {
     ...plan,
     dayAvailability: applyCalendarAvailability(plan, events),
@@ -259,11 +284,16 @@ export const studyPlannerApi: StudyPlannerApi = {
     return patched.nextDone;
   },
 
-  async generateRules(plan) {
-    const withCalendar = await withCalendarDayAvailability(plan);
+  async generateRules(plan, onProgress) {
+    const withCalendar = await withCalendarDayAvailability(plan, onProgress);
+    const schedule = await generateSchedule(withCalendar, {
+      mode: "rules",
+      onProgress,
+    });
     return {
-      schedule: generateSchedule(withCalendar, { mode: "rules" }),
+      schedule,
       plan: withCalendar,
+      clarifications: schedule.clarifications,
     };
   },
 

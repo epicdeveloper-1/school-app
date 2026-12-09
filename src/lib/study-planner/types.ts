@@ -133,6 +133,19 @@ export interface GenerateResult {
   plan?: Plan
 }
 
+/** Progress events while Generate is running (shown in the planner status bar). */
+export type GenerateProgress = {
+  phase: 'calendar' | 'scheduling' | 'packing' | 'saving' | 'done'
+  message: string
+  current?: number
+  total?: number
+}
+
+/** Hard cap on planning horizon so Generate cannot walk years of days. */
+export const MAX_PLAN_HORIZON_DAYS = 400
+/** Soft cap on session count; leftovers beyond this are collapsed. */
+export const MAX_SCHEDULE_SESSIONS = 5000
+
 /** Soft fallbacks used only when generating — not pre-filled in the UI. */
 export const SETTINGS_FALLBACKS = {
   sessionMinutes: 50,

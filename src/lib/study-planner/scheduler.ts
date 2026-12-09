@@ -6,8 +6,11 @@ import {
   subjectWeightOnDay
 } from './effort'
 import {
+  MAX_PLAN_HORIZON_DAYS,
+  MAX_SCHEDULE_SESSIONS,
   SETTINGS_FALLBACKS,
   createId,
+  type GenerateProgress,
   type GeneratedSchedule,
   type Plan,
   type PlanSettings,
@@ -17,6 +20,8 @@ import {
   type Subject,
   type Weekday
 } from './types'
+
+export { MAX_PLAN_HORIZON_DAYS, MAX_SCHEDULE_SESSIONS }
 
 function makeSession(
   partial: Omit<ScheduleSession, 'id' | 'done'>
@@ -123,7 +128,7 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
   return items
 }
 
-function studyDays(plan: Plan, items: WorkItem[]): string[] {
+function studyDays(plan: Plan, items: WorkItem[]): { days: string[]; truncated: boolean } {
   const today = plan.settings.startDate ? parseDate(plan.settings.startDate) : new Date()
   const start = parseDate(formatDate(today))
 
@@ -141,6 +146,10 @@ function studyDays(plan: Plan, items: WorkItem[]): string[] {
     end = addDays(start, 14)
   }
 
+  const cappedEnd = addDays(start, MAX_PLAN_HORIZON_DAYS - 1)
+  const truncated = end > cappedEnd
+  if (truncated) end = cappedEnd
+
   const days: string[] = []
   for (let cur = start; cur <= end; cur = addDays(cur, 1)) {
     const date = formatDate(cur)
@@ -155,7 +164,7 @@ function studyDays(plan: Plan, items: WorkItem[]): string[] {
       days.push(date)
     }
   }
-  return days
+  return { days, truncated }
 }
 
 function urgencyScore(item: WorkItem, day: string): number {
@@ -169,10 +178,12 @@ function pickNextItem(
   items: WorkItem[],
   day: string,
   lastSubjectId: string | null,
-  weightBySubject: Map<string, number> | null
+  weightBySubject: Map<string, number> | null,
+  excludeSubjects?: Set<string>
 ): WorkItem | null {
   const eligible = items.filter((i) => {
     if (i.remainingMinutes <= 0) return false
+    if (excludeSubjects?.has(i.subjectId)) return false
     // Eligible through exam day; exam−1h caps minutes inside allocateDay.
     if (parseDate(i.examDate) < parseDate(day)) return false
     if (weightBySubject) {
@@ -205,6 +216,12 @@ function pickNextItem(
   })
 
   return eligible[0]
+}
+
+function yieldToUi(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
 }
 
 function subjectCapForDay(
@@ -271,12 +288,35 @@ function allocateDay(
   let used = 0
   let lastSubjectId: string | null = null
   const subjectMinutes: Record<string, number> = {}
+  /** Subjects that already hit the hard exam-day cap — never re-pick. */
+  const hardFull = new Set<string>()
 
   function cappedSubjectBudget(subjectId: string): number {
     const soft = subjectCapForDay(budget, subjectId, weightBySubject)
     const hard = examDayCapBySubject.get(subjectId)
     if (hard == null) return soft
     return Math.min(soft, hard)
+  }
+
+  function placeSession(item: WorkItem, mins: number, isReview: boolean) {
+    if (!isReview) item.remainingMinutes -= mins
+    sessions.push(
+      makeSession({
+        subjectId: item.subjectId,
+        resourceId: item.resourceId,
+        subjectName: item.subjectName,
+        title: isReview ? `Review: ${item.title}` : item.title,
+        minutes: mins,
+        url: item.url,
+        isReview
+      })
+    )
+    used += mins
+    lastSubjectId = item.subjectId
+    subjectMinutes[item.subjectId] = (subjectMinutes[item.subjectId] ?? 0) + mins
+    if (!isReview && item.remainingMinutes <= 0) {
+      reviewPool.push({ ...item, remainingMinutes: 0, isReview: true })
+    }
   }
 
   const nearExamReview =
@@ -287,8 +327,11 @@ function allocateDay(
 
   const reviewBudget = nearExamReview ? Math.min(Math.round(budget * 0.25), block * 2) : 0
   let reviewUsed = 0
+  // Belt-and-suspenders: never spin forever even if caps misbehave.
+  const maxIters = Math.max(64, Math.ceil(budget / 15) * 4 + 16)
+  let iters = 0
 
-  while (used < budget) {
+  while (used < budget && iters++ < maxIters) {
     const remaining = budget - used
     if (remaining < 15) break
 
@@ -296,6 +339,10 @@ function allocateDay(
       const reviewItem = reviewPool[reviewUsed % reviewPool.length]
       // Skip review for subjects with zero weight when curves are active.
       if (weightBySubject && (weightBySubject.get(reviewItem.subjectId) ?? 0) <= 0) {
+        reviewUsed = reviewBudget
+        continue
+      }
+      if (hardFull.has(reviewItem.subjectId)) {
         reviewUsed = reviewBudget
         continue
       }
@@ -312,112 +359,90 @@ function allocateDay(
         remaining,
         reviewRoom
       )
-      sessions.push(
-        makeSession({
-          subjectId: reviewItem.subjectId,
-          resourceId: reviewItem.resourceId,
-          subjectName: reviewItem.subjectName,
-          title: `Review: ${reviewItem.title}`,
-          minutes: mins,
-          url: reviewItem.url,
-          isReview: true
-        })
-      )
+      placeSession(reviewItem, mins, true)
       reviewUsed += mins
-      used += mins
-      lastSubjectId = reviewItem.subjectId
-      subjectMinutes[reviewItem.subjectId] = reviewAlready + mins
       continue
     }
 
-    const item = pickNextItem(items, day, lastSubjectId, weightBySubject)
+    const item = pickNextItem(items, day, lastSubjectId, weightBySubject, hardFull)
     if (!item) break
 
     const subjectCap = cappedSubjectBudget(item.subjectId)
     const already = subjectMinutes[item.subjectId] ?? 0
+    const hard = examDayCapBySubject.get(item.subjectId) ?? budget
+
     if (already >= subjectCap) {
       const alt = pickNextItem(
         items.filter((i) => i.subjectId !== item.subjectId),
         day,
         lastSubjectId,
-        weightBySubject
+        weightBySubject,
+        hardFull
       )
-      if (!alt) {
-        // allow overflow if nothing else — still honour exam−1h hard cap
-        const hard = examDayCapBySubject.get(item.subjectId) ?? budget
-        if (already >= hard) break
-      } else {
+      if (alt) {
         const altAlready = subjectMinutes[alt.subjectId] ?? 0
         const altCap = cappedSubjectBudget(alt.subjectId)
         const altRoom = altCap - altAlready
-        if (altRoom < 15) {
-          // Mark this subject as full for the loop by saturating its counter.
-          subjectMinutes[item.subjectId] = subjectCap
+        if (altRoom >= 15) {
+          const mins = Math.min(block, alt.remainingMinutes, remaining, altRoom)
+          placeSession(alt, mins, false)
           continue
         }
-        const mins = Math.min(block, alt.remainingMinutes, remaining, altRoom)
-        alt.remainingMinutes -= mins
-        sessions.push(
-          makeSession({
-            subjectId: alt.subjectId,
-            resourceId: alt.resourceId,
-            subjectName: alt.subjectName,
-            title: alt.title,
-            minutes: mins,
-            url: alt.url,
-            isReview: false
-          })
-        )
-        used += mins
-        lastSubjectId = alt.subjectId
-        subjectMinutes[alt.subjectId] = altAlready + mins
-        if (alt.remainingMinutes <= 0) {
-          reviewPool.push({ ...alt, remainingMinutes: 0, isReview: true })
-        }
+      }
+      // Soft-capped with no soft-room alt: overflow to hard exam-day cap.
+      // (Previously this fell through to `room < 15` + continue and hung forever.)
+      const hardRoom = hard - already
+      if (hardRoom < 15) {
+        hardFull.add(item.subjectId)
         continue
       }
+      const mins = Math.min(block, item.remainingMinutes, remaining, hardRoom)
+      placeSession(item, mins, false)
+      continue
     }
 
     const room = subjectCap - already
     if (room < 15) {
-      subjectMinutes[item.subjectId] = subjectCap
+      // Sliver under soft cap (<15) — overflow to hard or mark full.
+      const hardRoom = hard - already
+      if (hardRoom < 15) {
+        hardFull.add(item.subjectId)
+        continue
+      }
+      const mins = Math.min(block, item.remainingMinutes, remaining, hardRoom)
+      placeSession(item, mins, false)
       continue
     }
     const mins = Math.min(block, item.remainingMinutes, remaining, room)
-    item.remainingMinutes -= mins
-    sessions.push(
-      makeSession({
-        subjectId: item.subjectId,
-        resourceId: item.resourceId,
-        subjectName: item.subjectName,
-        title: item.title,
-        minutes: mins,
-        url: item.url,
-        isReview: false
-      })
-    )
-    used += mins
-    lastSubjectId = item.subjectId
-    subjectMinutes[item.subjectId] = already + mins
-    if (item.remainingMinutes <= 0) {
-      reviewPool.push({ ...item, remainingMinutes: 0, isReview: true })
-    }
+    placeSession(item, mins, false)
   }
 
   return sessions
 }
 
-export function generateSchedule(
+export type GenerateScheduleOptions = {
+  mode?: 'rules' | 'ai'
+  resourceOrders?: Record<string, string[]>
+  priorityTweaks?: Record<string, number>
+  clarifications?: string[]
+  rationale?: string
+  aiWarning?: string
+  onProgress?: (progress: GenerateProgress) => void
+}
+
+function countSessions(days: ScheduleDay[]): number {
+  return days.reduce((sum, d) => sum + d.sessions.length, 0)
+}
+
+/**
+ * Rule-based schedule builder. Yields to the UI every few days so Generate
+ * can show progress without freezing the tab.
+ */
+export async function generateSchedule(
   plan: Plan,
-  options?: {
-    mode?: 'rules' | 'ai'
-    resourceOrders?: Record<string, string[]>
-    priorityTweaks?: Record<string, number>
-    clarifications?: string[]
-    rationale?: string
-    aiWarning?: string
-  }
-): GeneratedSchedule {
+  options?: GenerateScheduleOptions
+): Promise<GeneratedSchedule> {
+  const onProgress = options?.onProgress
   const planCopy: Plan = {
     ...plan,
     dayAvailability: plan.dayAvailability ?? {},
@@ -431,37 +456,85 @@ export function generateSchedule(
     }))
   }
 
+  onProgress?.({
+    phase: 'scheduling',
+    message: 'Building work list…',
+    current: 0,
+    total: 1
+  })
+  await yieldToUi()
+
   const useCurves = hasEffortCurves(planCopy.effortCurves)
   const items = buildWorkItems(planCopy, options?.resourceOrders)
-  const days = studyDays(planCopy, items)
+  const { days, truncated: horizonTruncated } = studyDays(planCopy, items)
   const reviewPool: WorkItem[] = []
   const scheduleDays: ScheduleDay[] = []
   const sessionMinutes =
     planCopy.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes
   const safetyBuffer =
     planCopy.settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays
+  const clarifications = [...(options?.clarifications ?? [])]
+  let sessionBudget = MAX_SCHEDULE_SESSIONS
+  let sessionsCapped = false
 
-  for (const day of days) {
-    const remaining = items.reduce((sum, i) => sum + i.remainingMinutes, 0)
+  for (let i = 0; i < days.length; i++) {
+    const day = days[i]
+    const remaining = items.reduce((sum, it) => sum + it.remainingMinutes, 0)
     if (remaining <= 0 && reviewPool.length === 0) break
     if (remaining <= 0) {
       // only review sessions on leftover near-exam days
-      const hasNearExam = items.some((i) => {
-        const daysLeft = daysBetween(parseDate(day), parseDate(i.examDate))
+      const hasNearExam = items.some((it) => {
+        const daysLeft = daysBetween(parseDate(day), parseDate(it.examDate))
         return daysLeft >= 0 && daysLeft <= safetyBuffer + 3
       })
       if (!hasNearExam) continue
     }
 
+    if (i === 0 || i % 2 === 0 || i === days.length - 1) {
+      onProgress?.({
+        phase: 'scheduling',
+        message: `Scheduling day ${i + 1} of ${days.length}…`,
+        current: i + 1,
+        total: days.length
+      })
+      await yieldToUi()
+    }
+
     const sessions = allocateDay(day, items, planCopy, reviewPool, useCurves)
-    if (sessions.length > 0) {
-      scheduleDays.push({ date: day, sessions })
+    if (sessions.length === 0) continue
+
+    if (sessions.length > sessionBudget) {
+      scheduleDays.push({
+        date: day,
+        sessions: sessions.slice(0, sessionBudget)
+      })
+      sessionsCapped = true
+      sessionBudget = 0
+      break
+    }
+    scheduleDays.push({ date: day, sessions })
+    sessionBudget -= sessions.length
+    if (sessionBudget <= 0) {
+      sessionsCapped = true
+      break
     }
   }
+
+  onProgress?.({
+    phase: 'packing',
+    message: 'Packing leftover work…',
+    current: days.length,
+    total: days.length
+  })
+  await yieldToUi()
 
   // leftover minutes get packed onto last available day on/before the exam
   const leftover = items.filter((i) => i.remainingMinutes > 0)
   for (const item of leftover) {
+    if (sessionBudget <= 0) {
+      sessionsCapped = true
+      break
+    }
     const targetDay =
       scheduleDays
         .filter((d) => parseDate(d.date) <= parseDate(item.examDate))
@@ -472,28 +545,70 @@ export function generateSchedule(
       scheduleDays.push(day)
       scheduleDays.sort((a, b) => a.date.localeCompare(b.date))
     }
-    while (item.remainingMinutes > 0) {
-      const mins = Math.min(sessionMinutes, item.remainingMinutes)
-      item.remainingMinutes -= mins
+    while (item.remainingMinutes > 0 && sessionBudget > 0) {
+      // Collapse huge leftovers into fewer blocks so packing cannot hang.
+      const chunk =
+        item.remainingMinutes > sessionMinutes * 8
+          ? Math.min(item.remainingMinutes, sessionMinutes * 8)
+          : Math.min(sessionMinutes, item.remainingMinutes)
+      item.remainingMinutes -= chunk
       day.sessions.push(
         makeSession({
           subjectId: item.subjectId,
           resourceId: item.resourceId,
           subjectName: item.subjectName,
           title: `${item.title} (overflow)`,
-          minutes: mins,
+          minutes: chunk,
           url: item.url,
           isReview: false
         })
       )
+      sessionBudget -= 1
+    }
+    if (item.remainingMinutes > 0) {
+      sessionsCapped = true
+      // One summary block for anything still left so work is not silently dropped.
+      if (sessionBudget > 0) {
+        day.sessions.push(
+          makeSession({
+            subjectId: item.subjectId,
+            resourceId: item.resourceId,
+            subjectName: item.subjectName,
+            title: `${item.title} (overflow)`,
+            minutes: item.remainingMinutes,
+            url: item.url,
+            isReview: false
+          })
+        )
+        item.remainingMinutes = 0
+        sessionBudget -= 1
+      }
     }
   }
+
+  if (horizonTruncated) {
+    clarifications.push(
+      `Planning horizon capped at ${MAX_PLAN_HORIZON_DAYS} days from the start date.`
+    )
+  }
+  if (sessionsCapped || countSessions(scheduleDays) >= MAX_SCHEDULE_SESSIONS) {
+    clarifications.push(
+      `Schedule capped at about ${MAX_SCHEDULE_SESSIONS} sessions to keep the app responsive.`
+    )
+  }
+
+  onProgress?.({
+    phase: 'done',
+    message: 'Schedule ready',
+    current: days.length,
+    total: days.length
+  })
 
   return {
     days: scheduleDays,
     generatedAt: new Date().toISOString(),
     mode: options?.mode ?? 'rules',
-    clarifications: options?.clarifications,
+    clarifications: clarifications.length ? clarifications : undefined,
     rationale: options?.rationale,
     aiWarning: options?.aiWarning
   }

@@ -21,6 +21,7 @@ import {
 import {
   createId,
   type DayAvailability,
+  type GenerateProgress,
   type MiscResource,
   type Plan,
   type PlanSettings,
@@ -240,6 +241,8 @@ export function StudyPlannerPanel() {
   const [tab, setTab] = useState<EditorTab>("subjects");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [generateProgress, setGenerateProgress] =
+    useState<GenerateProgress | null>(null);
   const [newPlanName, setNewPlanName] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"list" | "week">("list");
   const [subjectDraft, setSubjectDraft] = useState<Subject | null>(null);
@@ -829,21 +832,48 @@ export function StudyPlannerPanel() {
     if (!current) return;
     if (current.subjects.length === 0) {
       setStatus("Add at least one subject first.");
+      setGenerateProgress(null);
       return;
     }
     setBusy(true);
+    setGenerateProgress({
+      phase: "calendar",
+      message: "Starting…",
+      current: 0,
+      total: 1,
+    });
     setStatus("Generating…");
+    // Let React paint the busy/progress UI before heavy work starts.
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
     try {
-      const result = await studyPlannerApi.generateRules(current);
+      const result = await studyPlannerApi.generateRules(current, (progress) => {
+        setGenerateProgress(progress);
+        setStatus(progress.message);
+      });
+      setGenerateProgress({
+        phase: "saving",
+        message: "Saving plan…",
+        current: 1,
+        total: 1,
+      });
+      setStatus("Saving plan…");
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       const base = result.plan ?? planRef.current!;
       persist({
         ...base,
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
-      setStatus("Plan ready.");
+      const notes = result.clarifications?.length
+        ? ` ${result.clarifications.join(" ")}`
+        : "";
+      setStatus(`Plan ready.${notes}`);
+      setGenerateProgress(null);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Generate failed");
+      setGenerateProgress(null);
     } finally {
       setBusy(false);
     }
@@ -1000,9 +1030,62 @@ export function StudyPlannerPanel() {
         </div>
       </div>
 
-      {status && (
+      {(status || generateProgress) && (
         <div className="mb-4 rounded-lg border border-seafoam/30 bg-seafoam/10 px-4 py-3 text-sm text-ink">
-          {status}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{status ?? generateProgress?.message}</span>
+            {busy && generateProgress?.total != null && generateProgress.total > 0 && (
+              <span className="tabular-nums text-xs text-muted-foreground">
+                {Math.min(
+                  100,
+                  Math.round(
+                    ((generateProgress.current ?? 0) / generateProgress.total) *
+                      100,
+                  ),
+                )}
+                %
+              </span>
+            )}
+          </div>
+          {busy && generateProgress && (
+            <div
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-seafoam/25"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={
+                generateProgress.total
+                  ? Math.min(
+                      100,
+                      Math.round(
+                        ((generateProgress.current ?? 0) /
+                          generateProgress.total) *
+                          100,
+                      ),
+                    )
+                  : undefined
+              }
+              aria-label={generateProgress.message}
+            >
+              <div
+                className="h-full rounded-full bg-seafoam transition-[width] duration-200 ease-out"
+                style={{
+                  width: `${
+                    generateProgress.total
+                      ? Math.min(
+                          100,
+                          Math.round(
+                            ((generateProgress.current ?? 0) /
+                              generateProgress.total) *
+                              100,
+                          ),
+                        )
+                      : 15
+                  }%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1100,7 +1183,7 @@ export function StudyPlannerPanel() {
                 disabled={busy}
                 onClick={() => void generate()}
               >
-                Generate
+                {busy ? "Generating…" : "Generate"}
               </button>
             </div>
           </div>
