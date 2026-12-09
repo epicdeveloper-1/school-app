@@ -241,8 +241,8 @@ export function EffortBalancer({
   const padR = 12;
   const padT = 16;
   const padB = 36;
-  /** ~6 days visible in the viewport; scroll for the rest. */
-  const VISIBLE_DAYS = 6;
+  /** ~7 days visible in the viewport; scroll for the rest. */
+  const VISIBLE_DAYS = 7;
   const plotH = chartH - padT - padB;
   const PX_PER_DAY = Math.max(
     56,
