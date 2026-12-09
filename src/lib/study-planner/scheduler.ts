@@ -50,11 +50,6 @@ function addDays(d: Date, n: number): Date {
   return next
 }
 
-function daysBetween(a: Date, b: Date): number {
-  const ms = parseDate(formatDate(b)).getTime() - parseDate(formatDate(a)).getTime()
-  return Math.round(ms / 86400000)
-}
-
 function isRestWeekday(d: Date, rest: Weekday[]): boolean {
   return rest.includes(d.getDay() as Weekday)
 }
@@ -203,84 +198,144 @@ function studyDays(plan: Plan, items: WorkItem[]): { days: string[]; truncated: 
   return { days, truncated }
 }
 
-function urgencyScore(item: WorkItem, day: string): number {
-  const remainingDays = Math.max(1, daysBetween(parseDate(day), parseDate(item.effectiveDeadline)) + 1)
-  // Rank 1 is highest; invert so lower numbers get more urgency.
-  const priorityBoost = (6 - item.priority) / 3
-  return (item.remainingMinutes / remainingDays) * priorityBoost
-}
-
-function pickNextItem(
-  items: WorkItem[],
-  day: string,
-  lastSubjectId: string | null,
-  weightBySubject: Map<string, number> | null,
-  excludeSubjects?: Set<string>
-): WorkItem | null {
-  // One active resource per subject — finish it before starting the next.
-  const eligible = activeResourceHeads(items).filter((i) => {
-    if (excludeSubjects?.has(i.subjectId)) return false
-    // Eligible through exam day; exam−1h caps minutes inside allocateDay.
-    if (parseDate(i.examDate) < parseDate(day)) return false
-    if (weightBySubject) {
-      const w = weightBySubject.get(i.subjectId) ?? 0
-      if (w <= 0) return false
-    }
-    return true
-  })
-  if (eligible.length === 0) return null
-
-  eligible.sort((a, b) => {
-    if (weightBySubject) {
-      const wa = weightBySubject.get(a.subjectId) ?? 0
-      const ub = urgencyScore(b, day)
-      const ua = urgencyScore(a, day)
-      const wb = weightBySubject.get(b.subjectId) ?? 0
-      const sa = ua * wa
-      const sb = ub * wb
-      if (Math.abs(sb - sa) > 0.5) return sb - sa
-    } else {
-      const ua = urgencyScore(a, day)
-      const ub = urgencyScore(b, day)
-      if (Math.abs(ub - ua) > 0.5) return ub - ua
-    }
-    if (a.subjectId !== b.subjectId) {
-      if (lastSubjectId && a.subjectId === lastSubjectId) return 1
-      if (lastSubjectId && b.subjectId === lastSubjectId) return -1
-    }
-    return a.effectiveDeadline.localeCompare(b.effectiveDeadline)
-  })
-
-  return eligible[0]
-}
-
 function yieldToUi(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0)
   })
 }
 
-function subjectCapForDay(
-  budget: number,
+/** Weight for a subject on a day (1 when curves are unused). */
+function dayWeight(
+  plan: Plan,
   subjectId: string,
-  weightBySubject: Map<string, number> | null
+  examDate: string,
+  day: string,
+  useCurves: boolean
 ): number {
-  if (!weightBySubject) {
-    return Math.round(budget * 0.65)
+  if (day > examDate) return 0
+  if (!useCurves) return 1
+  return subjectWeightOnDay(plan.effortCurves ?? [], subjectId, day, examDate)
+}
+
+/**
+ * Sum of weights on remaining study days (inclusive). Used so each subject
+ * spreads leftover work evenly across its own weight mass: flat weight=1 →
+ * even per day; weight 0.5 gets half that day's even share.
+ */
+function remainingWeightMass(
+  plan: Plan,
+  subjectId: string,
+  examDate: string,
+  fromDay: string,
+  studyDayList: string[],
+  useCurves: boolean
+): number {
+  let sum = 0
+  for (const d of studyDayList) {
+    if (d < fromDay || d > examDate) continue
+    sum += dayWeight(plan, subjectId, examDate, d, useCurves)
   }
-  const weight = weightBySubject.get(subjectId) ?? 0
-  let total = 0
-  for (const w of weightBySubject.values()) total += w
-  if (total <= 0 || weight <= 0) return 0
-  // Soft proportional cap; leave a little headroom so packing still works.
-  return Math.max(15, Math.round(budget * (weight / total) * 1.15))
+  return sum
+}
+
+function subjectRemainingMinutes(items: WorkItem[], subjectId: string): number {
+  let sum = 0
+  for (const item of items) {
+    if (item.subjectId === subjectId) sum += item.remainingMinutes
+  }
+  return sum
+}
+
+/**
+ * Ideal minutes for each subject today.
+ *
+ * 1) Within a subject: pace leftover work across leftover study days by that
+ *    subject's own weight mass (`remaining * w / Σw`). Flat weight → even
+ *    per day; dipping a curve below 1 shifts that subject's work to its
+ *    higher-weight days.
+ * 2) Across subjects the same day: re-split that paced "pie" by
+ *    `weight × evenPace` so amath @1 vs math @0.5 gets ~2× when totals and
+ *    horizons match. Pie size stays at the even/paced total (capped by the
+ *    day budget) — we do not inflate the day by dumping future work early.
+ */
+function subjectTargetsForDay(
+  day: string,
+  budget: number,
+  items: WorkItem[],
+  plan: Plan,
+  studyDayList: string[],
+  useCurves: boolean,
+  examDayCapBySubject: Map<string, number>
+): Map<string, number> {
+  const bases = new Map<string, number>()
+  const scores = new Map<string, number>()
+
+  for (const subject of plan.subjects) {
+    const remaining = subjectRemainingMinutes(items, subject.id)
+    if (remaining <= 0) continue
+    if (day > subject.examDate) continue
+
+    const w = dayWeight(plan, subject.id, subject.examDate, day, useCurves)
+    if (w <= 0) continue
+
+    let dayCount = 0
+    for (const d of studyDayList) {
+      if (d < day || d > subject.examDate) continue
+      dayCount += 1
+    }
+    if (dayCount <= 0) continue
+
+    const mass = remainingWeightMass(
+      plan,
+      subject.id,
+      subject.examDate,
+      day,
+      studyDayList,
+      useCurves
+    )
+    if (mass <= 0) continue
+
+    const hard = examDayCapBySubject.get(subject.id) ?? budget
+    const even = remaining / dayCount
+    const paced = remaining * (w / mass)
+    const base = Math.min(paced, hard, remaining)
+    if (base <= 0) continue
+
+    bases.set(subject.id, base)
+    // Relative emphasis: higher weight and higher catch-up need win more of
+    // today's pie. Equal weights → scores ∝ even → same as paced bases.
+    scores.set(subject.id, w * even)
+  }
+
+  if (bases.size === 0) return bases
+
+  let baseSum = 0
+  let scoreSum = 0
+  for (const id of bases.keys()) {
+    baseSum += bases.get(id) ?? 0
+    scoreSum += scores.get(id) ?? 0
+  }
+
+  const pie = Math.min(budget, baseSum)
+  const raw = new Map<string, number>()
+  if (pie <= 0 || scoreSum <= 0) return raw
+
+  for (const id of bases.keys()) {
+    const score = scores.get(id) ?? 0
+    const hard = examDayCapBySubject.get(id) ?? budget
+    const remaining = subjectRemainingMinutes(items, id)
+    raw.set(id, Math.min(pie * (score / scoreSum), hard, remaining))
+  }
+
+  return raw
 }
 
 function allocateDay(
   day: string,
   items: WorkItem[],
   plan: Plan,
-  useCurves: boolean
+  useCurves: boolean,
+  studyDayList: string[]
 ): ScheduleSession[] {
   const restWd = isRestWeekday(parseDate(day), plan.settings.restWeekdays ?? [])
   const budget = dayCapacityMinutes(
@@ -290,15 +345,6 @@ function allocateDay(
     restWd
   )
   if (budget <= 0) return []
-
-  const weightBySubject: Map<string, number> | null = useCurves
-    ? new Map(
-        plan.subjects.map((s) => [
-          s.id,
-          subjectWeightOnDay(plan.effortCurves ?? [], s.id, day, s.examDate)
-        ])
-      )
-    : null
 
   const examDayCapBySubject = new Map<string, number>()
   for (const subject of plan.subjects) {
@@ -314,23 +360,25 @@ function allocateDay(
     )
   }
 
+  const targets = subjectTargetsForDay(
+    day,
+    budget,
+    items,
+    plan,
+    studyDayList,
+    useCurves,
+    examDayCapBySubject
+  )
+  if (targets.size === 0) return []
+
   const sessions: ScheduleSession[] = []
   let used = 0
   let lastSubjectId: string | null = null
   const subjectMinutes: Record<string, number> = {}
-  /** Subjects that already hit the hard exam-day cap — never re-pick. */
-  const hardFull = new Set<string>()
   /** Subjects that cannot fit their next resource chunk today. */
   const noFitToday = new Set<string>()
   /** Dividable resources that already got a partial chunk today — wait for tomorrow. */
   const partialToday = new Set<string>()
-
-  function cappedSubjectBudget(subjectId: string): number {
-    const soft = subjectCapForDay(budget, subjectId, weightBySubject)
-    const hard = examDayCapBySubject.get(subjectId)
-    if (hard == null) return soft
-    return Math.min(soft, hard)
-  }
 
   function placeSession(item: WorkItem, mins: number) {
     item.remainingMinutes -= mins
@@ -390,55 +438,78 @@ function allocateDay(
     return true
   }
 
+  function pickNextHead(exclude: Set<string>): WorkItem | null {
+    const heads = activeResourceHeads(items).filter((item) => {
+      if (exclude.has(item.subjectId)) return false
+      if (item.examDate < day) return false
+      const target = targets.get(item.subjectId) ?? 0
+      if (target <= 0) return false
+      const already = subjectMinutes[item.subjectId] ?? 0
+      // Small slack so 15m chunking can finish a near-full target.
+      if (already >= target + CHUNK_MINUTES / 2) return false
+      return true
+    })
+    if (heads.length === 0) return null
+
+    heads.sort((a, b) => {
+      const ta = (targets.get(a.subjectId) ?? 0) - (subjectMinutes[a.subjectId] ?? 0)
+      const tb = (targets.get(b.subjectId) ?? 0) - (subjectMinutes[b.subjectId] ?? 0)
+      if (Math.abs(tb - ta) > 0.5) return tb - ta
+      if (a.subjectId !== b.subjectId) {
+        if (lastSubjectId && a.subjectId === lastSubjectId) return 1
+        if (lastSubjectId && b.subjectId === lastSubjectId) return -1
+      }
+      // Higher priority rank (1) first within the same subject head set.
+      if (a.priority !== b.priority) return a.priority - b.priority
+      return a.effectiveDeadline.localeCompare(b.effectiveDeadline)
+    })
+    return heads[0]
+  }
+
   // Belt-and-suspenders: never spin forever even if caps misbehave.
   const maxIters = Math.max(64, Math.ceil(budget / CHUNK_MINUTES) * 4 + 16)
   let iters = 0
-  const excludeToday = () => {
-    const set = new Set(hardFull)
-    for (const id of noFitToday) set.add(id)
-    return set
-  }
 
   while (used < budget && iters++ < maxIters) {
     const remaining = budget - used
     if (remaining <= 0) break
 
-    const item = pickNextItem(items, day, lastSubjectId, weightBySubject, excludeToday())
+    const item = pickNextHead(noFitToday)
     if (!item) break
 
-    const subjectCap = cappedSubjectBudget(item.subjectId)
+    const target = targets.get(item.subjectId) ?? 0
     const already = subjectMinutes[item.subjectId] ?? 0
     const hard = examDayCapBySubject.get(item.subjectId) ?? budget
-
-    if (already >= subjectCap) {
-      const alt = pickNextItem(
-        items.filter((i) => i.subjectId !== item.subjectId),
-        day,
-        lastSubjectId,
-        weightBySubject,
-        excludeToday()
-      )
-      if (alt) {
-        const altAlready = subjectMinutes[alt.subjectId] ?? 0
-        const altCap = cappedSubjectBudget(alt.subjectId)
-        const altRoom = altCap - altAlready
-        if (placeResource(alt, altRoom, remaining)) continue
-      }
-      // Soft-capped with no soft-room alt: overflow to hard exam-day cap.
-      const hardRoom = hard - already
-      if (!placeResource(item, hardRoom, remaining)) {
-        hardFull.add(item.subjectId)
-      }
+    const room = Math.min(target - already, hard - already)
+    if (room <= 0) {
+      noFitToday.add(item.subjectId)
       continue
     }
 
-    const room = subjectCap - already
-    if (!placeResource(item, room, remaining)) {
-      // Soft room too small — try hard exam-day overflow, else skip subject today.
+    // Non-dividable may need a little target slack to land on a day at all.
+    let placeRoom = room
+    if (!item.dividable && item.remainingMinutes > room) {
       const hardRoom = hard - already
-      if (hardRoom > room && placeResource(item, hardRoom, remaining)) {
+      // Only pull forward when this is the only way to place before exam and
+      // it still fits the day's leftover budget / hard cap.
+      const laterMass = remainingWeightMass(
+        plan,
+        item.subjectId,
+        item.examDate,
+        // next study day after today
+        studyDayList.find((d) => d > day) ?? '9999-99-99',
+        studyDayList,
+        useCurves
+      )
+      if (laterMass <= 0 && item.remainingMinutes <= Math.min(remaining, hardRoom)) {
+        placeRoom = item.remainingMinutes
+      } else {
+        noFitToday.add(item.subjectId)
         continue
       }
+    }
+
+    if (!placeResource(item, placeRoom, remaining)) {
       noFitToday.add(item.subjectId)
       continue
     }
@@ -514,7 +585,7 @@ export async function generateSchedule(
       await yieldToUi()
     }
 
-    const sessions = allocateDay(day, items, planCopy, useCurves)
+    const sessions = allocateDay(day, items, planCopy, useCurves, days)
     if (sessions.length === 0) continue
 
     if (sessions.length > sessionBudget) {
