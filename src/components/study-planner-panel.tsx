@@ -245,6 +245,9 @@ export function StudyPlannerPanel() {
     useState<GenerateProgress | null>(null);
   const [newPlanName, setNewPlanName] = useState("");
   const [scheduleMode, setScheduleMode] = useState<"list" | "week">("list");
+  const [weekDayDetailDate, setWeekDayDetailDate] = useState<string | null>(
+    null,
+  );
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [subjectDraft, setSubjectDraft] = useState<Subject | null>(null);
   const planRef = useRef<Plan | null>(null);
@@ -323,6 +326,19 @@ export function StudyPlannerPanel() {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [exportMenuOpen]);
+
+  useEffect(() => {
+    if (scheduleMode !== "week") setWeekDayDetailDate(null);
+  }, [scheduleMode]);
+
+  useEffect(() => {
+    if (!weekDayDetailDate) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setWeekDayDetailDate(null);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [weekDayDetailDate]);
 
   const selectedSubject = useMemo(
     () => plan?.subjects.find((s) => s.id === selectedSubjectId) ?? null,
@@ -1037,6 +1053,14 @@ export function StudyPlannerPanel() {
     }
     return chunks;
   }, [plan?.generatedSchedule]);
+
+  const weekDayDetailSessions = useMemo(() => {
+    if (!weekDayDetailDate || !plan?.generatedSchedule) return [];
+    return (
+      plan.generatedSchedule.days.find((day) => day.date === weekDayDetailDate)
+        ?.sessions ?? []
+    );
+  }, [plan?.generatedSchedule, weekDayDetailDate]);
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
@@ -2133,66 +2157,154 @@ export function StudyPlannerPanel() {
                         Week of {formatShort(week[0].date)}
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
-                        {week.map((cell) => (
-                          <div
-                            key={cell.date}
-                            className={`min-h-24 rounded-lg border p-2 text-xs ${
-                              cell.sessions.length
-                                ? "border-border/70 bg-white/80"
-                                : "border-dashed border-border/50 bg-white/40 text-muted-foreground"
-                            }`}
-                          >
-                            <strong className="block text-ink">
-                              {
-                                WEEKDAYS[
-                                  new Date(cell.date + "T12:00:00").getDay()
-                                ].label
-                              }{" "}
-                              {cell.label}
-                            </strong>
-                            <div className="mt-2 space-y-1">
-                              {cell.sessions.slice(0, 4).map((s, i) => {
-                                const color = subjectColorById.get(s.subjectId);
-                                const done = Boolean(s.done);
-                                return (
-                                  <button
-                                    key={s.id || i}
-                                    type="button"
-                                    onClick={() => toggleSessionDone(s.id)}
-                                    className={`block w-full truncate rounded px-1.5 py-0.5 text-left ${
-                                      done
-                                        ? "bg-muted/60 text-muted-foreground line-through"
-                                        : color
-                                          ? ""
-                                          : "bg-seafoam/10 text-ink"
-                                    }`}
-                                    style={
-                                      !done && color
-                                        ? {
-                                            color,
-                                            backgroundColor: `${color}22`,
-                                          }
-                                        : undefined
-                                    }
-                                    title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
-                                  >
-                                    {s.subjectName.split(" ")[0]} {s.minutes}m
-                                  </button>
-                                );
-                              })}
-                              {cell.sessions.length > 4 && (
-                                <span className="text-muted-foreground">
-                                  +{cell.sessions.length - 4} more
-                                </span>
-                              )}
+                        {week.map((cell) => {
+                          const selected = weekDayDetailDate === cell.date;
+                          return (
+                            <div
+                              key={cell.date}
+                              role="button"
+                              tabIndex={0}
+                              aria-label={`Open ${formatShort(cell.date)} schedule`}
+                              aria-pressed={selected}
+                              onClick={() => setWeekDayDetailDate(cell.date)}
+                              onKeyDown={(event) => {
+                                if (
+                                  event.key === "Enter" ||
+                                  event.key === " "
+                                ) {
+                                  event.preventDefault();
+                                  setWeekDayDetailDate(cell.date);
+                                }
+                              }}
+                              className={`min-h-24 cursor-pointer rounded-lg border p-2 text-left text-xs transition-colors hover:border-ink/30 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                                selected
+                                  ? "border-ink/40 bg-white shadow-sm"
+                                  : cell.sessions.length
+                                    ? "border-border/70 bg-white/80"
+                                    : "border-dashed border-border/50 bg-white/40 text-muted-foreground"
+                              }`}
+                            >
+                              <strong className="block text-ink">
+                                {
+                                  WEEKDAYS[
+                                    new Date(cell.date + "T12:00:00").getDay()
+                                  ].label
+                                }{" "}
+                                {cell.label}
+                              </strong>
+                              <div className="mt-2 space-y-1">
+                                {cell.sessions.slice(0, 4).map((s, i) => {
+                                  const color = subjectColorById.get(
+                                    s.subjectId,
+                                  );
+                                  const done = Boolean(s.done);
+                                  return (
+                                    <button
+                                      key={s.id || i}
+                                      type="button"
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        toggleSessionDone(s.id);
+                                      }}
+                                      className={`block w-full truncate rounded px-1.5 py-0.5 text-left ${
+                                        done
+                                          ? "bg-muted/60 text-muted-foreground line-through"
+                                          : color
+                                            ? ""
+                                            : "bg-seafoam/10 text-ink"
+                                      }`}
+                                      style={
+                                        !done && color
+                                          ? {
+                                              color,
+                                              backgroundColor: `${color}22`,
+                                            }
+                                          : undefined
+                                      }
+                                      title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
+                                    >
+                                      {s.title} {s.minutes}m
+                                    </button>
+                                  );
+                                })}
+                                {cell.sessions.length > 4 && (
+                                  <span className="text-muted-foreground">
+                                    +{cell.sessions.length - 4} more
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   ))}
                 </div>
               )}
+
+              {plan.generatedSchedule &&
+                scheduleMode === "week" &&
+                weekDayDetailDate && (
+                  <div
+                    className="fixed inset-0 z-40 flex items-end justify-center bg-ink/25 p-4 sm:items-center"
+                    role="presentation"
+                    onClick={() => setWeekDayDetailDate(null)}
+                  >
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-labelledby="week-day-detail-title"
+                      className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border/70 bg-white p-4 shadow-lg sm:p-5"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <div className="mb-3 flex items-start justify-between gap-3">
+                        <div>
+                          <h3
+                            id="week-day-detail-title"
+                            className="m-0 flex flex-wrap items-center gap-2 text-base font-semibold text-ink"
+                          >
+                            {formatShort(weekDayDetailDate)}
+                            {weekDayDetailSessions.length > 0 && (
+                              <span className="rounded-full bg-seafoam/15 px-2 py-0.5 text-xs font-medium text-seafoam">
+                                {(
+                                  weekDayDetailSessions.reduce(
+                                    (s, x) => s + x.minutes,
+                                    0,
+                                  ) / 60
+                                ).toFixed(1)}
+                                h
+                              </span>
+                            )}
+                          </h3>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            Check items off or open resource links.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className={btnGhostClass}
+                          onClick={() => setWeekDayDetailDate(null)}
+                        >
+                          Close
+                        </button>
+                      </div>
+                      {weekDayDetailSessions.length === 0 ? (
+                        <p className="py-6 text-center text-sm text-muted-foreground">
+                          Nothing scheduled this day.
+                        </p>
+                      ) : (
+                        <div>
+                          {weekDayDetailSessions.map((session, idx) =>
+                            sessionRow(
+                              session,
+                              session.id || `${session.resourceId}-${idx}`,
+                            ),
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
             </section>
           )}
         </>
