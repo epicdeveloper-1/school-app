@@ -268,7 +268,13 @@ export function EffortBalancer({
     );
   }
 
+  function examDateFor(subjectId: string): string | null {
+    return plan.subjects.find((s) => s.id === subjectId)?.examDate ?? null;
+  }
+
   function weightForSubjectDay(subjectId: string, date: string): number {
+    const examDate = examDateFor(subjectId);
+    if (examDate && date > examDate) return 0;
     const activeDragSubject = dragRef.current?.subjectId ?? selectedSubjectId;
     if (
       dragWeights &&
@@ -277,7 +283,7 @@ export function EffortBalancer({
     ) {
       return dragWeights[date];
     }
-    return subjectWeightOnDay(curves, subjectId, date);
+    return subjectWeightOnDay(curves, subjectId, date, examDate);
   }
 
   function selectDate(date: string, subjectId = selectedSubjectId) {
@@ -299,16 +305,23 @@ export function EffortBalancer({
 
     // Only the selected subject is interactive; dots never switch subjects.
     if (subjectId !== selectedSubjectId) return;
+    const examDate = examDateFor(subjectId);
+    if (examDate && date > examDate) return;
 
     const svg = svgRef.current;
     if (!svg) return;
 
+    const subjectDates = examDate
+      ? dates.filter((d) => d <= examDate)
+      : dates;
+
     if (e.shiftKey) {
       const anchor =
-        selectedDate ??
-        selectedDates[selectedDates.length - 1] ??
-        date;
-      const range = datesBetween(dates, anchor, date);
+        selectedDate && (!examDate || selectedDate <= examDate)
+          ? selectedDate
+          : selectedDates.filter((d) => !examDate || d <= examDate).at(-1) ??
+            date;
+      const range = datesBetween(subjectDates, anchor, date);
       setSelectedDates(range);
       selectDate(date, subjectId);
       return;
@@ -318,17 +331,20 @@ export function EffortBalancer({
       setSelectedDates((prev) => {
         const next = prev.includes(date)
           ? prev.filter((d) => d !== date)
-          : [...prev, date].sort();
+          : [...prev, date]
+              .filter((d) => !examDate || d <= examDate)
+              .sort();
         return next;
       });
       selectDate(date, subjectId);
       return;
     }
 
-    const group =
+    const group = (
       selectedDates.includes(date) && selectedDates.length > 0
         ? selectedDates
-        : [date];
+        : [date]
+    ).filter((d) => !examDate || d <= examDate);
     if (!selectedDates.includes(date)) {
       setSelectedDates([date]);
     }
@@ -337,7 +353,12 @@ export function EffortBalancer({
     const { y } = clientToSvg(svg, e.clientX, e.clientY);
     const originWeights: Record<string, number> = {};
     for (const d of group) {
-      originWeights[d] = subjectWeightOnDay(curves, subjectId, d);
+      originWeights[d] = subjectWeightOnDay(
+        curves,
+        subjectId,
+        d,
+        examDate,
+      );
     }
 
     const state: DotDragState = {
@@ -558,7 +579,12 @@ export function EffortBalancer({
                     setSelectedSubjectId(s.id);
                     setSelectedDates([]);
                     if (selectedDate) {
-                      const w = subjectWeightOnDay(curves, s.id, selectedDate);
+                      const w = subjectWeightOnDay(
+                        curves,
+                        s.id,
+                        selectedDate,
+                        s.examDate,
+                      );
                       setWeightDraft(String(Math.round(w * 100) / 100));
                     }
                   }}
@@ -706,12 +732,15 @@ export function EffortBalancer({
                 );
               })}
 
-              {/* effort polylines + one draggable/selectable dot per day */}
+              {/* effort polylines + dots through each subject's exam day */}
               {plan.subjects.map((subject, si) => {
                 const color = colorFor(subject.id, si);
                 const active = selectedSubjectId === subject.id;
-                const points = dates
-                  .map((date, i) => {
+                const subjectDates = dates
+                  .map((date, i) => ({ date, i }))
+                  .filter(({ date }) => date <= subject.examDate);
+                const points = subjectDates
+                  .map(({ date, i }) => {
                     const w = weightForSubjectDay(subject.id, date);
                     return `${xForIndex(i)},${yForWeight(w)}`;
                   })
@@ -728,10 +757,11 @@ export function EffortBalancer({
                       points={points}
                       className="pointer-events-none"
                     />
-                    {dates.map((date, i) => {
+                    {subjectDates.map(({ date, i }) => {
                       const w = weightForSubjectDay(subject.id, date);
                       const multi = active && selectedDates.includes(date);
                       const r = active ? (multi ? 5.5 : 4.5) : 2.75;
+                      const isExamDay = date === subject.examDate;
                       return (
                         <circle
                           key={`${subject.id}-${date}`}
@@ -739,8 +769,10 @@ export function EffortBalancer({
                           cy={yForWeight(w)}
                           r={r}
                           fill={color}
-                          stroke={multi ? "#111827" : "#fff"}
-                          strokeWidth={multi ? 2 : 1.25}
+                          stroke={
+                            multi ? "#111827" : isExamDay ? color : "#fff"
+                          }
+                          strokeWidth={multi ? 2 : isExamDay ? 2 : 1.25}
                           opacity={
                             selectedSubjectId && !active ? 0.35 : 1
                           }
@@ -762,6 +794,11 @@ export function EffortBalancer({
                           <title>
                             {subject.name}: {Math.round(w * 100) / 100} on{" "}
                             {formatShort(date)}
+                            {isExamDay
+                              ? subject.examTime
+                                ? ` (exam ${formatClockTime(subject.examTime)}; study ends 1h before)`
+                                : " (exam day)"
+                              : ""}
                             {active
                               ? " — drag to set; Shift-click range; Ctrl/Cmd-click toggle"
                               : " — select this subject above to edit"}

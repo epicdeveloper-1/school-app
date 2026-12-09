@@ -92,6 +92,53 @@ function DateField({
   );
 }
 
+function ExamTimeField({
+  value,
+  onChange,
+}: {
+  value: string | null | undefined;
+  onChange: (hhmm: string | null) => void;
+}) {
+  const [draft, setDraft] = useState(() =>
+    value ? formatClockTime(value) : "",
+  );
+
+  useEffect(() => {
+    setDraft(value ? formatClockTime(value) : "");
+  }, [value]);
+
+  return (
+    <input
+      className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground"
+      value={draft}
+      placeholder="e.g. 2:00 PM"
+      aria-label="Exam time"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        const trimmed = draft.trim();
+        if (!trimmed) {
+          onChange(null);
+          setDraft("");
+          return;
+        }
+        const normalized = normalizeClockTime(trimmed);
+        if (!normalized) {
+          setDraft(value ? formatClockTime(value) : "");
+          return;
+        }
+        onChange(normalized);
+        setDraft(formatClockTime(normalized));
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
 function hoursToDisplay(hours: number | undefined): string {
   if (hours == null || !(hours > 0)) return "";
   return formatDuration(Math.round(hours * 60));
@@ -423,6 +470,7 @@ export function StudyPlannerPanel() {
       id: createId("sub"),
       name: "New subject",
       examDate: todayIso(),
+      examTime: null,
       resources: [],
       miscResources: [],
     };
@@ -1152,6 +1200,7 @@ export function StudyPlannerPanel() {
                         </strong>
                         <div className="text-xs text-muted-foreground">
                           Exam {s.examDate}
+                          {s.examTime ? ` · ${formatClockTime(s.examTime)}` : ""}
                         </div>
                       </button>
                     );
@@ -1181,6 +1230,9 @@ export function StudyPlannerPanel() {
                         </h2>
                         <p className="mt-1 text-sm text-muted-foreground">
                           Exam {formatShort(selectedSubject.examDate)}
+                          {selectedSubject.examTime
+                            ? ` · ${formatClockTime(selectedSubject.examTime)}`
+                            : ""}
                           {selectedSubject.tagId
                             ? ` · ${
                                 courseTags.find(
@@ -1347,6 +1399,18 @@ export function StudyPlannerPanel() {
                             updateSubject(editingSubject.id, { examDate })
                           }
                         />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Exam time</label>
+                        <ExamTimeField
+                          value={editingSubject.examTime}
+                          onChange={(examTime) =>
+                            updateSubject(editingSubject.id, { examTime })
+                          }
+                        />
+                        <HelperText className="mt-1 text-xs text-muted-foreground">
+                          Study on exam day ends 1 hour before this time.
+                        </HelperText>
                       </div>
                     </div>
 

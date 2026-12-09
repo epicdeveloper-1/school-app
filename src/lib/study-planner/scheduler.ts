@@ -2,6 +2,7 @@ import {
   dayCapacityMinutes,
   effectiveDeadline as subjectEffectiveDeadline,
   hasEffortCurves,
+  subjectDayStudyMinutes,
   subjectWeightOnDay
 } from './effort'
 import {
@@ -126,12 +127,17 @@ function studyDays(plan: Plan, items: WorkItem[]): string[] {
   const today = plan.settings.startDate ? parseDate(plan.settings.startDate) : new Date()
   const start = parseDate(formatDate(today))
 
+  // Horizon runs through each subject's exam day (not the buffered deadline).
   let end = start
   for (const item of items) {
-    const d = parseDate(item.effectiveDeadline)
+    const d = parseDate(item.examDate)
     if (d > end) end = d
   }
-  if (items.length === 0) {
+  for (const subject of plan.subjects) {
+    const d = parseDate(subject.examDate)
+    if (d > end) end = d
+  }
+  if (items.length === 0 && plan.subjects.length === 0) {
     end = addDays(start, 14)
   }
 
@@ -167,7 +173,8 @@ function pickNextItem(
 ): WorkItem | null {
   const eligible = items.filter((i) => {
     if (i.remainingMinutes <= 0) return false
-    if (parseDate(i.effectiveDeadline) < parseDate(day)) return false
+    // Eligible through exam day; exam−1h caps minutes inside allocateDay.
+    if (parseDate(i.examDate) < parseDate(day)) return false
     if (weightBySubject) {
       const w = weightBySubject.get(i.subjectId) ?? 0
       if (w <= 0) return false
@@ -236,10 +243,24 @@ function allocateDay(
     ? new Map(
         plan.subjects.map((s) => [
           s.id,
-          subjectWeightOnDay(plan.effortCurves ?? [], s.id, day)
+          subjectWeightOnDay(plan.effortCurves ?? [], s.id, day, s.examDate)
         ])
       )
     : null
+
+  const examDayCapBySubject = new Map<string, number>()
+  for (const subject of plan.subjects) {
+    examDayCapBySubject.set(
+      subject.id,
+      subjectDayStudyMinutes(
+        subject,
+        day,
+        plan.settings,
+        plan.dayAvailability,
+        budget
+      )
+    )
+  }
 
   const sessionMinutes =
     plan.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes
@@ -250,6 +271,13 @@ function allocateDay(
   let used = 0
   let lastSubjectId: string | null = null
   const subjectMinutes: Record<string, number> = {}
+
+  function cappedSubjectBudget(subjectId: string): number {
+    const soft = subjectCapForDay(budget, subjectId, weightBySubject)
+    const hard = examDayCapBySubject.get(subjectId)
+    if (hard == null) return soft
+    return Math.min(soft, hard)
+  }
 
   const nearExamReview =
     items.some((i) => {
@@ -271,7 +299,19 @@ function allocateDay(
         reviewUsed = reviewBudget
         continue
       }
-      const mins = Math.min(block, reviewBudget - reviewUsed, remaining)
+      const reviewAlready = subjectMinutes[reviewItem.subjectId] ?? 0
+      const reviewCap = cappedSubjectBudget(reviewItem.subjectId)
+      const reviewRoom = reviewCap - reviewAlready
+      if (reviewRoom < 15) {
+        reviewUsed = reviewBudget
+        continue
+      }
+      const mins = Math.min(
+        block,
+        reviewBudget - reviewUsed,
+        remaining,
+        reviewRoom
+      )
       sessions.push(
         makeSession({
           subjectId: reviewItem.subjectId,
@@ -286,13 +326,14 @@ function allocateDay(
       reviewUsed += mins
       used += mins
       lastSubjectId = reviewItem.subjectId
+      subjectMinutes[reviewItem.subjectId] = reviewAlready + mins
       continue
     }
 
     const item = pickNextItem(items, day, lastSubjectId, weightBySubject)
     if (!item) break
 
-    const subjectCap = subjectCapForDay(budget, item.subjectId, weightBySubject)
+    const subjectCap = cappedSubjectBudget(item.subjectId)
     const already = subjectMinutes[item.subjectId] ?? 0
     if (already >= subjectCap) {
       const alt = pickNextItem(
@@ -302,9 +343,19 @@ function allocateDay(
         weightBySubject
       )
       if (!alt) {
-        // allow overflow if nothing else
+        // allow overflow if nothing else — still honour exam−1h hard cap
+        const hard = examDayCapBySubject.get(item.subjectId) ?? budget
+        if (already >= hard) break
       } else {
-        const mins = Math.min(block, alt.remainingMinutes, remaining)
+        const altAlready = subjectMinutes[alt.subjectId] ?? 0
+        const altCap = cappedSubjectBudget(alt.subjectId)
+        const altRoom = altCap - altAlready
+        if (altRoom < 15) {
+          // Mark this subject as full for the loop by saturating its counter.
+          subjectMinutes[item.subjectId] = subjectCap
+          continue
+        }
+        const mins = Math.min(block, alt.remainingMinutes, remaining, altRoom)
         alt.remainingMinutes -= mins
         sessions.push(
           makeSession({
@@ -319,7 +370,7 @@ function allocateDay(
         )
         used += mins
         lastSubjectId = alt.subjectId
-        subjectMinutes[alt.subjectId] = (subjectMinutes[alt.subjectId] ?? 0) + mins
+        subjectMinutes[alt.subjectId] = altAlready + mins
         if (alt.remainingMinutes <= 0) {
           reviewPool.push({ ...alt, remainingMinutes: 0, isReview: true })
         }
@@ -327,7 +378,12 @@ function allocateDay(
       }
     }
 
-    const mins = Math.min(block, item.remainingMinutes, remaining)
+    const room = subjectCap - already
+    if (room < 15) {
+      subjectMinutes[item.subjectId] = subjectCap
+      continue
+    }
+    const mins = Math.min(block, item.remainingMinutes, remaining, room)
     item.remainingMinutes -= mins
     sessions.push(
       makeSession({
@@ -403,13 +459,13 @@ export function generateSchedule(
     }
   }
 
-  // leftover minutes get packed onto last available day before each deadline
+  // leftover minutes get packed onto last available day on/before the exam
   const leftover = items.filter((i) => i.remainingMinutes > 0)
   for (const item of leftover) {
     const targetDay =
       scheduleDays
-        .filter((d) => parseDate(d.date) <= parseDate(item.effectiveDeadline))
-        .at(-1)?.date ?? item.effectiveDeadline
+        .filter((d) => parseDate(d.date) <= parseDate(item.examDate))
+        .at(-1)?.date ?? item.examDate
     let day = scheduleDays.find((d) => d.date === targetDay)
     if (!day) {
       day = { date: targetDay, sessions: [] }

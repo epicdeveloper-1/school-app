@@ -116,10 +116,50 @@ export function weightOnDay(curve: SubjectEffortCurve | undefined, day: string):
 export function subjectWeightOnDay(
   curves: SubjectEffortCurve[],
   subjectId: string,
-  day: string
+  day: string,
+  examDate?: string | null
 ): number {
+  if (examDate && day > examDate) return 0
   const curve = curves.find((c) => c.subjectId === subjectId)
   return weightOnDay(curve, day)
+}
+
+/**
+ * On a subject's exam day, study must end at least 1 hour before `examTime`.
+ * Returns the capped window end in minutes-from-midnight, or the normal
+ * day-window end when it is not exam day / no exam time is set.
+ * Returns null when the day has no usable window.
+ */
+export function subjectStudyUntilMins(
+  subject: Subject,
+  day: string,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined
+): number | null {
+  const window = dayWindow(day, settings, availability)
+  if (!window) return null
+  if (day !== subject.examDate || !subject.examTime) return window.untilMins
+  const examMins = parseClockTime(subject.examTime)
+  if (examMins == null) return window.untilMins
+  return Math.min(window.untilMins, examMins - 60)
+}
+
+/** Max study minutes for one subject on a day (honours exam−1h on exam day). */
+export function subjectDayStudyMinutes(
+  subject: Subject,
+  day: string,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined,
+  dayBudget: number
+): number {
+  if (day > subject.examDate) return 0
+  if (dayBudget <= 0) return 0
+  if (day !== subject.examDate || !subject.examTime) return dayBudget
+  const window = dayWindow(day, settings, availability)
+  if (!window) return 0
+  const until = subjectStudyUntilMins(subject, day, settings, availability)
+  if (until == null || until <= window.fromMins) return 0
+  return Math.min(dayBudget, until - window.fromMins)
 }
 
 /** Resolve clock window for a day (defaults + override). Returns null if rest / invalid. */
@@ -180,17 +220,17 @@ export function dayCapacityMinutes(
   return Math.min(dailyCap, windowMins)
 }
 
-/** Seed flat weight=1 from plan start through each subject's effective deadline. */
+/** Seed flat weight=1 from plan start through each subject's exam day. */
 export function seedEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
   const start = planStartDate(plan.settings, today)
   return plan.subjects.map((subject) => {
-    const deadline = effectiveDeadline(subject, plan.settings)
-    const end = deadline < start ? start : deadline
+    const exam = subject.examDate
+    const end = exam < start ? start : exam
     const keyframes: EffortKeyframe[] = [{ date: start, weight: 1 }]
     if (end !== start) {
       keyframes.push({ date: end, weight: 1 })
     }
-    // Drop to 0 the day after deadline so post-exam days don't keep weight.
+    // Drop to 0 the day after the exam so later days don't keep weight.
     const after = toIso(addDays(parseDate(end), 1))
     keyframes.push({ date: after, weight: 0 })
     return { subjectId: subject.id, keyframes }
@@ -199,20 +239,40 @@ export function seedEffortCurves(plan: Plan, today = new Date()): SubjectEffortC
 
 /**
  * Keep existing curves for known subjects; seed any missing subjects.
- * Drop curves for removed subjects.
+ * Drop curves for removed subjects. Clamp each curve through that
+ * subject's exam day (weight 0 the day after).
  */
 export function syncEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
   const existing = new Map(
     (plan.effortCurves ?? []).map((c) => [c.subjectId, c] as const)
   )
   const seeded = seedEffortCurves(plan, today)
+  const start = planStartDate(plan.settings, today)
   return seeded.map((seed) => {
+    const subject = plan.subjects.find((s) => s.id === seed.subjectId)
+    const exam = subject?.examDate
     const prev = existing.get(seed.subjectId)
     if (prev?.keyframes?.length) {
+      let keyframes = prev.keyframes
+        .map((k) => ({ date: k.date, weight: clampWeight(k.weight) }))
+        .filter((k) => !exam || k.date <= exam)
+        .sort((a, b) => a.date.localeCompare(b.date))
+      if (exam) {
+        const end = exam < start ? start : exam
+        if (keyframes.length && !keyframes.some((k) => k.date === end)) {
+          const last = keyframes[keyframes.length - 1]
+          keyframes.push({ date: end, weight: last.weight })
+        }
+        const after = toIso(addDays(parseDate(end), 1))
+        keyframes = keyframes.filter((k) => k.date <= end)
+        keyframes.push({ date: after, weight: 0 })
+      }
+      const byDate = new Map<string, number>()
+      for (const k of keyframes) byDate.set(k.date, k.weight)
       return {
         subjectId: seed.subjectId,
-        keyframes: prev.keyframes
-          .map((k) => ({ date: k.date, weight: clampWeight(k.weight) }))
+        keyframes: [...byDate.entries()]
+          .map(([date, weight]) => ({ date, weight }))
           .sort((a, b) => a.date.localeCompare(b.date))
       }
     }
@@ -322,11 +382,18 @@ export function migratePlanFields(plan: Plan): Plan {
     defaultDayStart: s.defaultDayStart ?? null,
     defaultDayEnd: s.defaultDayEnd ?? null
   }
+  const subjects = (plan.subjects ?? []).map((subject) => ({
+    ...subject,
+    examTime: subject.examTime ?? null,
+    resources: subject.resources ?? [],
+    miscResources: subject.miscResources ?? []
+  }))
   const dayAvailability = plan.dayAvailability ?? {}
   let effortCurves = plan.effortCurves ?? []
   const withSettings: Plan = {
     ...plan,
     settings,
+    subjects,
     dayAvailability,
     effortCurves,
     showOnBoard: Boolean(plan.showOnBoard)
