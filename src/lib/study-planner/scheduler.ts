@@ -505,8 +505,14 @@ function allocateDay(
     let placeRoom = room
     if (!item.dividable && item.remainingMinutes > room) {
       const hardRoom = hard - already
-      // Only pull forward when this is the only way to place before exam and
-      // it still fits the day's leftover budget / hard cap.
+      const fitsToday =
+        item.remainingMinutes <= Math.min(remaining, hardRoom)
+      if (!fitsToday) {
+        noFitToday.add(item.subjectId)
+        continue
+      }
+      // Pull forward on the last study day, or earlier when later days lack
+      // capacity for what's left — avoids piling overflow onto one day.
       const laterMass = remainingWeightMass(
         plan,
         item.subjectId,
@@ -516,7 +522,23 @@ function allocateDay(
         studyDayList,
         useCurves
       )
-      if (laterMass <= 0 && item.remainingMinutes <= Math.min(remaining, hardRoom)) {
+      let laterCap = 0
+      for (const d of studyDayList) {
+        if (d <= day || d > item.lastStudyDate) continue
+        const laterRest = isRestWeekday(
+          parseDate(d),
+          plan.settings.restWeekdays ?? []
+        )
+        laterCap += dayCapacityMinutes(
+          d,
+          plan.settings,
+          plan.dayAvailability,
+          laterRest
+        )
+      }
+      const subjectLeft = subjectRemainingMinutes(items, item.subjectId)
+      const mustPlaceNow = laterMass <= 0 || subjectLeft > laterCap
+      if (mustPlaceNow) {
         placeRoom = item.remainingMinutes
       } else {
         noFitToday.add(item.subjectId)
@@ -545,6 +567,152 @@ export type GenerateScheduleOptions = {
 
 function countSessions(days: ScheduleDay[]): number {
   return days.reduce((sum, d) => sum + d.sessions.length, 0)
+}
+
+function scheduleDayMinutes(day: ScheduleDay): number {
+  return day.sessions.reduce((sum, s) => sum + s.minutes, 0)
+}
+
+function ensureScheduleDay(scheduleDays: ScheduleDay[], date: string): ScheduleDay {
+  let day = scheduleDays.find((d) => d.date === date)
+  if (!day) {
+    day = { date, sessions: [] }
+    scheduleDays.push(day)
+    scheduleDays.sort((a, b) => a.date.localeCompare(b.date))
+  }
+  return day
+}
+
+/**
+ * Pick the study day where adding `minutes` keeps daily totals most even.
+ * Prefers the lightest eligible day; ties go to the earlier date.
+ */
+function pickBalancedDay(
+  scheduleDays: ScheduleDay[],
+  candidateDates: string[],
+  minutes: number
+): string {
+  if (candidateDates.length === 0) {
+    return scheduleDays.at(-1)?.date ?? ''
+  }
+
+  let bestDate = candidateDates[0]
+  let bestAfter = Number.POSITIVE_INFINITY
+
+  for (const date of candidateDates) {
+    const existing = scheduleDays.find((d) => d.date === date)
+    const load = existing ? scheduleDayMinutes(existing) : 0
+    const after = load + minutes
+    if (
+      after < bestAfter - 0.5 ||
+      (Math.abs(after - bestAfter) <= 0.5 && date < bestDate)
+    ) {
+      bestAfter = after
+      bestDate = date
+    }
+  }
+  return bestDate
+}
+
+/**
+ * Move whole sessions from heavy days onto lighter eligible days so daily
+ * study totals stay as even as possible (overflow → previous light day, etc.).
+ */
+function rebalanceScheduleDays(
+  scheduleDays: ScheduleDay[],
+  plan: Plan,
+  studyDayList: string[]
+): void {
+  if (scheduleDays.length === 0 || studyDayList.length < 2) return
+
+  for (const date of studyDayList) {
+    ensureScheduleDay(scheduleDays, date)
+  }
+
+  const lastStudyBySubject = new Map<string, string>()
+  for (const subject of plan.subjects) {
+    lastStudyBySubject.set(
+      subject.id,
+      subjectLastStudyDate(subject, plan.settings, plan.dayAvailability)
+    )
+  }
+
+  const meanAndVariance = () => {
+    const loads = scheduleDays.map((d) => scheduleDayMinutes(d))
+    const n = loads.length
+    if (n === 0) return { mean: 0, variance: 0, loads }
+    const mean = loads.reduce((a, b) => a + b, 0) / n
+    let variance = 0
+    for (const load of loads) {
+      const d = load - mean
+      variance += d * d
+    }
+    return { mean, variance, loads }
+  }
+
+  const maxPasses = 250
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const { mean, variance: before } = meanAndVariance()
+    if (before < 1) break
+
+    let best: {
+      fromIdx: number
+      sessionIdx: number
+      toIdx: number
+      improvement: number
+    } | null = null
+
+    for (let fromIdx = 0; fromIdx < scheduleDays.length; fromIdx++) {
+      const from = scheduleDays[fromIdx]
+      const fromLoad = scheduleDayMinutes(from)
+      if (fromLoad <= mean) continue
+
+      for (let sessionIdx = 0; sessionIdx < from.sessions.length; sessionIdx++) {
+        const session = from.sessions[sessionIdx]
+        const lastStudy =
+          lastStudyBySubject.get(session.subjectId) ?? studyDayList.at(-1)!
+
+        for (let toIdx = 0; toIdx < scheduleDays.length; toIdx++) {
+          if (toIdx === fromIdx) continue
+          const to = scheduleDays[toIdx]
+          if (to.date > lastStudy) continue
+
+          const toLoad = scheduleDayMinutes(to)
+          // Skip moves that dump onto a day already at/above the mean when
+          // the source isn't clearly heavier — keeps the search focused.
+          if (toLoad >= fromLoad) continue
+
+          let variance = 0
+          for (let i = 0; i < scheduleDays.length; i++) {
+            let load = scheduleDayMinutes(scheduleDays[i])
+            if (i === fromIdx) load -= session.minutes
+            if (i === toIdx) load += session.minutes
+            const d = load - mean
+            variance += d * d
+          }
+          const improvement = before - variance
+          if (
+            improvement > 1 &&
+            (!best || improvement > best.improvement + 0.5)
+          ) {
+            best = { fromIdx, sessionIdx, toIdx, improvement }
+          }
+        }
+      }
+    }
+
+    if (!best) break
+
+    const [session] = scheduleDays[best.fromIdx].sessions.splice(
+      best.sessionIdx,
+      1
+    )
+    scheduleDays[best.toIdx].sessions.push(session)
+  }
+
+  for (let i = scheduleDays.length - 1; i >= 0; i--) {
+    if (scheduleDays[i].sessions.length === 0) scheduleDays.splice(i, 1)
+  }
 }
 
 /**
@@ -630,7 +798,8 @@ export async function generateSchedule(
   })
   await yieldToUi()
 
-  // leftover minutes get packed onto last usable study day (exam−2h aware)
+  // Leftover minutes go onto the lightest eligible study day (≤ last study
+  // day), not always the last day — keeps daily totals closer to equal.
   const leftover = items
     .filter((i) => i.remainingMinutes > 0)
     .sort((a, b) => sampleFinalRank(a.title) - sampleFinalRank(b.title))
@@ -639,16 +808,18 @@ export async function generateSchedule(
       sessionsCapped = true
       break
     }
-    const targetDay =
+    const candidates = days.filter((d) => d <= item.lastStudyDate)
+    const fallback =
       scheduleDays
-        .filter((d) => parseDate(d.date) <= parseDate(item.lastStudyDate))
+        .filter((d) => d.date <= item.lastStudyDate)
         .at(-1)?.date ?? item.lastStudyDate
-    let day = scheduleDays.find((d) => d.date === targetDay)
-    if (!day) {
-      day = { date: targetDay, sessions: [] }
-      scheduleDays.push(day)
-      scheduleDays.sort((a, b) => a.date.localeCompare(b.date))
-    }
+    const targetDay =
+      pickBalancedDay(
+        scheduleDays,
+        candidates.length ? candidates : [fallback],
+        item.remainingMinutes
+      ) || fallback
+    const day = ensureScheduleDay(scheduleDays, targetDay)
     // One whole-resource overflow block — never chop into session-sized pieces.
     if (sessionBudget > 0) {
       day.sessions.push(
@@ -667,6 +838,15 @@ export async function generateSchedule(
       sessionsCapped = true
     }
   }
+
+  onProgress?.({
+    phase: 'packing',
+    message: 'Balancing daily study time…',
+    current: days.length,
+    total: days.length
+  })
+  await yieldToUi()
+  rebalanceScheduleDays(scheduleDays, planCopy, days)
 
   if (horizonTruncated) {
     clarifications.push(
