@@ -101,6 +101,16 @@ type ReorderRowProps = {
   setDragHeight: (height: number) => void;
   setDropIndicator: Dispatch<SetStateAction<DropIndicator | null>>;
   onReorder: (fromId: string, toId: string, edge: DropEdge) => void;
+  /**
+   * Override no-op detection (e.g. allow cross-list drops that look adjacent
+   * in a flat id list). Defaults to `isNoOpDrop`.
+   */
+  checkNoOp?: (
+    orderedIds: string[],
+    fromId: string,
+    toId: string,
+    edge: DropEdge,
+  ) => boolean;
   /** Shown beside the grip while move mode is on (e.g. up/down arrows). */
   moveControls?: ReactNode;
   children: ReactNode;
@@ -142,6 +152,7 @@ export function ReorderRow({
   setDragHeight,
   setDropIndicator,
   onReorder,
+  checkNoOp,
   moveControls,
   children,
   className,
@@ -154,6 +165,7 @@ export function ReorderRow({
   const dropRef = useRef(dropIndicator);
   const orderedIdsRef = useRef(orderedIds);
   const onReorderRef = useRef(onReorder);
+  const checkNoOpRef = useRef(checkNoOp ?? isNoOpDrop);
   const activeRef = useRef(false);
 
   useEffect(() => {
@@ -165,7 +177,11 @@ export function ReorderRow({
   useEffect(() => {
     onReorderRef.current = onReorder;
   }, [onReorder]);
+  useEffect(() => {
+    checkNoOpRef.current = checkNoOp ?? isNoOpDrop;
+  }, [checkNoOp]);
 
+  const isNoOp = checkNoOp ?? isNoOpDrop;
   const isDragging = dragId === rowId;
   const gapBefore =
     isMoving &&
@@ -173,14 +189,14 @@ export function ReorderRow({
     dropIndicator.edge === "before" &&
     dragId != null &&
     dragId !== rowId &&
-    !isNoOpDrop(orderedIds, dragId, rowId, "before");
+    !isNoOp(orderedIds, dragId, rowId, "before");
   const gapAfter =
     isMoving &&
     dropIndicator?.id === rowId &&
     dropIndicator.edge === "after" &&
     dragId != null &&
     dragId !== rowId &&
-    !isNoOpDrop(orderedIds, dragId, rowId, "after");
+    !isNoOp(orderedIds, dragId, rowId, "after");
 
   function clearDrag() {
     activeRef.current = false;
@@ -250,7 +266,7 @@ export function ReorderRow({
       const ids = orderedIdsRef.current;
       if (
         hit &&
-        !isNoOpDrop(ids, fromId, hit.id, hit.edge)
+        !checkNoOpRef.current(ids, fromId, hit.id, hit.edge)
       ) {
         onReorderRef.current(fromId, hit.id, hit.edge);
       }

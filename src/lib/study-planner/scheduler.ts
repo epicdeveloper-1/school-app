@@ -584,39 +584,82 @@ function ensureScheduleDay(scheduleDays: ScheduleDay[], date: string): ScheduleD
 }
 
 /**
- * Pick the study day where adding `minutes` keeps daily totals most even.
- * Prefers the lightest eligible day; ties go to the earlier date.
+ * Split `totalMinutes` across candidate days so resulting daily loads stay
+ * as even as possible (water-fill the lightest days first).
  */
-function pickBalancedDay(
+function distributeMinutesAcrossDays(
   scheduleDays: ScheduleDay[],
   candidateDates: string[],
-  minutes: number
-): string {
-  if (candidateDates.length === 0) {
-    return scheduleDays.at(-1)?.date ?? ''
-  }
+  totalMinutes: number
+): { date: string; minutes: number }[] {
+  if (candidateDates.length === 0 || totalMinutes <= 0) return []
 
-  let bestDate = candidateDates[0]
-  let bestAfter = Number.POSITIVE_INFINITY
-
-  for (const date of candidateDates) {
+  const entries = candidateDates.map((date) => {
     const existing = scheduleDays.find((d) => d.date === date)
-    const load = existing ? scheduleDayMinutes(existing) : 0
-    const after = load + minutes
-    if (
-      after < bestAfter - 0.5 ||
-      (Math.abs(after - bestAfter) <= 0.5 && date < bestDate)
-    ) {
-      bestAfter = after
-      bestDate = date
+    return {
+      date,
+      load: existing ? scheduleDayMinutes(existing) : 0,
+      add: 0
     }
+  })
+
+  let left = totalMinutes
+  // Cap iterations: at worst one minute per pass.
+  const maxPasses = totalMinutes + entries.length + 8
+  for (let pass = 0; pass < maxPasses && left > 0; pass++) {
+    entries.sort(
+      (a, b) =>
+        a.load + a.add - (b.load + b.add) || a.date.localeCompare(b.date)
+    )
+    const lowest = entries[0].load + entries[0].add
+    let k = 1
+    while (
+      k < entries.length &&
+      entries[k].load + entries[k].add <= lowest + 0.5
+    ) {
+      k++
+    }
+
+    const nextLevel =
+      k < entries.length
+        ? entries[k].load + entries[k].add
+        : lowest + Math.ceil(left / k)
+    const gap = Math.max(0, Math.floor(nextLevel - lowest))
+    const need = gap * k
+
+    if (need <= 0 || need > left) {
+      const base = Math.floor(left / k)
+      let rem = left - base * k
+      for (let i = 0; i < k; i++) {
+        const extra = rem > 0 ? 1 : 0
+        if (rem > 0) rem--
+        entries[i].add += base + extra
+      }
+      left = 0
+      break
+    }
+
+    for (let i = 0; i < k; i++) entries[i].add += gap
+    left -= need
   }
-  return bestDate
+
+  if (left > 0) {
+    // Safety: dump any remainder onto the current lightest day.
+    entries.sort(
+      (a, b) =>
+        a.load + a.add - (b.load + b.add) || a.date.localeCompare(b.date)
+    )
+    entries[0].add += left
+  }
+
+  return entries
+    .filter((e) => e.add > 0)
+    .map((e) => ({ date: e.date, minutes: e.add }))
 }
 
 /**
  * Move whole sessions from heavy days onto lighter eligible days so daily
- * study totals stay as even as possible (overflow → previous light day, etc.).
+ * study totals stay as even as possible.
  */
 function rebalanceScheduleDays(
   scheduleDays: ScheduleDay[],
@@ -798,8 +841,8 @@ export async function generateSchedule(
   })
   await yieldToUi()
 
-  // Leftover minutes go onto the lightest eligible study day (≤ last study
-  // day), not always the last day — keeps daily totals closer to equal.
+  // Leftover minutes are split across eligible study days (≤ last study day)
+  // so daily totals stay as even as possible — no single overflow pile-up.
   const leftover = items
     .filter((i) => i.remainingMinutes > 0)
     .sort((a, b) => sampleFinalRank(a.title) - sampleFinalRank(b.title))
@@ -813,29 +856,39 @@ export async function generateSchedule(
       scheduleDays
         .filter((d) => d.date <= item.lastStudyDate)
         .at(-1)?.date ?? item.lastStudyDate
-    const targetDay =
-      pickBalancedDay(
-        scheduleDays,
-        candidates.length ? candidates : [fallback],
-        item.remainingMinutes
-      ) || fallback
-    const day = ensureScheduleDay(scheduleDays, targetDay)
-    // One whole-resource overflow block — never chop into session-sized pieces.
-    if (sessionBudget > 0) {
-      day.sessions.push(
-        makeSession({
-          subjectId: item.subjectId,
-          resourceId: item.resourceId,
-          subjectName: item.subjectName,
-          title: `${item.title} (overflow)`,
-          minutes: item.remainingMinutes,
-          url: item.url
-        })
-      )
-      item.remainingMinutes = 0
-      sessionBudget -= 1
-    } else {
+    const candidateDates = candidates.length ? candidates : [fallback]
+    const shares = distributeMinutesAcrossDays(
+      scheduleDays,
+      candidateDates,
+      item.remainingMinutes
+    )
+    for (const share of shares) {
+      if (sessionBudget <= 0) {
+        sessionsCapped = true
+        break
+      }
+      const day = ensureScheduleDay(scheduleDays, share.date)
+      const existing = day.sessions.find((s) => s.resourceId === item.resourceId)
+      if (existing) {
+        existing.minutes += share.minutes
+      } else {
+        day.sessions.push(
+          makeSession({
+            subjectId: item.subjectId,
+            resourceId: item.resourceId,
+            subjectName: item.subjectName,
+            title: item.title,
+            minutes: share.minutes,
+            url: item.url
+          })
+        )
+        sessionBudget -= 1
+      }
+      item.remainingMinutes -= share.minutes
+    }
+    if (item.remainingMinutes > 0) {
       sessionsCapped = true
+      break
     }
   }
 

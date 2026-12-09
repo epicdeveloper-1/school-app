@@ -1,9 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Move } from "lucide-react";
 import { EffortBalancer } from "@/components/effort-balancer";
 import { HelperText } from "@/components/helper-text";
+import {
+  isNoOpDrop,
+  ReorderRow,
+  type DropEdge,
+  type DropIndicator,
+} from "@/components/reorder-list";
 import { useTags } from "@/components/tags-provider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { boxTagMeta } from "@/lib/box-tags";
@@ -38,6 +44,34 @@ import {
   normalizeClockTime,
   parseBoardDuration,
 } from "@/lib/task-time";
+
+const EMPTY_DAY_PREFIX = "empty:";
+
+function emptyDayRowId(date: string): string {
+  return `${EMPTY_DAY_PREFIX}${date}`;
+}
+
+function parseEmptyDayRowId(id: string): string | null {
+  return id.startsWith(EMPTY_DAY_PREFIX)
+    ? id.slice(EMPTY_DAY_PREFIX.length)
+    : null;
+}
+
+function eachIsoDate(startIso: string, endIso: string): string[] {
+  const out: string[] = [];
+  const cursor = new Date(`${startIso}T12:00:00`);
+  const end = new Date(`${endIso}T12:00:00`);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime())) return out;
+  while (cursor <= end) {
+    const y = cursor.getFullYear();
+    const m = String(cursor.getMonth() + 1).padStart(2, "0");
+    const d = String(cursor.getDate()).padStart(2, "0");
+    out.push(`${y}-${m}-${d}`);
+    cursor.setDate(cursor.getDate() + 1);
+    if (out.length > 400) break;
+  }
+  return out;
+}
 
 type View = "home" | "editor";
 type EditorTab = "subjects" | "schedule" | "plan-settings" | "balancer";
@@ -248,6 +282,11 @@ export function StudyPlannerPanel() {
   const [weekDayDetailDate, setWeekDayDetailDate] = useState<string | null>(
     null,
   );
+  const [scheduleMoving, setScheduleMoving] = useState(false);
+  const [scheduleDragId, setScheduleDragId] = useState<string | null>(null);
+  const [scheduleDragHeight, setScheduleDragHeight] = useState(0);
+  const [scheduleDropIndicator, setScheduleDropIndicator] =
+    useState<DropIndicator | null>(null);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [subjectDraft, setSubjectDraft] = useState<Subject | null>(null);
   const planRef = useRef<Plan | null>(null);
@@ -906,10 +945,14 @@ export function StudyPlannerPanel() {
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
+      setScheduleMoving(true);
+      setScheduleDragId(null);
+      setScheduleDragHeight(0);
+      setScheduleDropIndicator(null);
       const notes = result.clarifications?.length
         ? ` ${result.clarifications.join(" ")}`
         : "";
-      setStatus(`Plan ready.${notes}`);
+      setStatus(`Plan ready — drag sessions to tweak.${notes}`);
       setGenerateProgress(null);
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Generate failed");
@@ -963,14 +1006,128 @@ export function StudyPlannerPanel() {
     });
   }
 
-  function sessionRow(session: ScheduleSession, key: string) {
+  function clearScheduleDrag() {
+    setScheduleDragId(null);
+    setScheduleDragHeight(0);
+    setScheduleDropIndicator(null);
+  }
+
+  function moveScheduleSession(fromId: string, toId: string, edge: DropEdge) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    if (!current || !schedule) return;
+
+    let moved: ScheduleSession | null = null;
+    let days = schedule.days.map((day) => ({
+      ...day,
+      sessions: day.sessions.filter((session) => {
+        if (session.id !== fromId) return true;
+        moved = session;
+        return false;
+      }),
+    }));
+    if (!moved) return;
+
+    const emptyDate = parseEmptyDayRowId(toId);
+    if (emptyDate) {
+      const existing = days.find((day) => day.date === emptyDate);
+      if (existing) {
+        days = days.map((day) =>
+          day.date === emptyDate
+            ? { ...day, sessions: [...day.sessions, moved!] }
+            : day,
+        );
+      } else {
+        days = [...days, { date: emptyDate, sessions: [moved] }];
+      }
+    } else {
+      const targetDay = days.find((day) =>
+        day.sessions.some((session) => session.id === toId),
+      );
+      if (!targetDay) return;
+      const sessions = [...targetDay.sessions];
+      let insertIdx = sessions.findIndex((session) => session.id === toId);
+      if (insertIdx < 0) return;
+      if (edge === "after") insertIdx += 1;
+      sessions.splice(insertIdx, 0, moved);
+      days = days.map((day) =>
+        day.date === targetDay.date ? { ...day, sessions } : day,
+      );
+    }
+
+    days = days
+      .filter((day) => day.sessions.length > 0)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    persist({
+      ...current,
+      generatedSchedule: { ...schedule, days },
+    });
+  }
+
+  const scheduleListDays = useMemo(() => {
+    const days = plan?.generatedSchedule?.days ?? [];
+    if (!days.length) return [];
+    const byDate = new Map(days.map((day) => [day.date, day.sessions]));
+    return eachIsoDate(days[0].date, days[days.length - 1].date).map(
+      (date) => ({
+        date,
+        sessions: byDate.get(date) ?? [],
+      }),
+    );
+  }, [plan?.generatedSchedule]);
+
+  const sessionDayById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const day of plan?.generatedSchedule?.days ?? []) {
+      for (const session of day.sessions) {
+        if (session.id) map.set(session.id, day.date);
+      }
+    }
+    return map;
+  }, [plan?.generatedSchedule]);
+
+  const scheduleOrderedIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const day of scheduleListDays) {
+      if (day.sessions.length === 0) {
+        ids.push(emptyDayRowId(day.date));
+        continue;
+      }
+      for (const session of day.sessions) {
+        if (session.id) ids.push(session.id);
+      }
+    }
+    return ids;
+  }, [scheduleListDays]);
+
+  const scheduleCheckNoOp = useCallback(
+    (
+      _orderedIds: string[],
+      fromId: string,
+      toId: string,
+      edge: DropEdge,
+    ): boolean => {
+      if (parseEmptyDayRowId(toId)) return false;
+      const fromDay = sessionDayById.get(fromId);
+      const toDay = sessionDayById.get(toId);
+      if (!fromDay || !toDay) return true;
+      if (fromDay !== toDay) return false;
+      const dayIds =
+        scheduleListDays
+          .find((day) => day.date === fromDay)
+          ?.sessions.map((session) => session.id)
+          .filter(Boolean) ?? [];
+      return isNoOpDrop(dayIds, fromId, toId, edge);
+    },
+    [scheduleListDays, sessionDayById],
+  );
+
+  function sessionBody(session: ScheduleSession) {
     const color = subjectColorById.get(session.subjectId);
     const done = Boolean(session.done);
     return (
-      <div
-        key={key}
-        className="flex items-start justify-between gap-3 border-t border-border/50 py-2 text-sm first:border-t-0"
-      >
+      <div className="flex items-start justify-between gap-3 py-2 text-sm">
         <div className="flex min-w-0 items-start gap-2">
           <Checkbox
             checked={done}
@@ -1011,6 +1168,72 @@ export function StudyPlannerPanel() {
           {formatDuration(session.minutes)}
         </span>
       </div>
+    );
+  }
+
+  function sessionRow(session: ScheduleSession, key: string) {
+    if (!scheduleMoving) {
+      return (
+        <li
+          key={key}
+          className="list-none border-t border-border/50 first:border-t-0"
+        >
+          {sessionBody(session)}
+        </li>
+      );
+    }
+    return (
+      <ReorderRow
+        key={key}
+        rowId={session.id}
+        label={`${session.subjectName}: ${session.title}`}
+        isMoving={scheduleMoving}
+        dragId={scheduleDragId}
+        dragHeight={scheduleDragHeight}
+        dropIndicator={scheduleDropIndicator}
+        orderedIds={scheduleOrderedIds}
+        setDragId={setScheduleDragId}
+        setDragHeight={setScheduleDragHeight}
+        setDropIndicator={setScheduleDropIndicator}
+        onReorder={moveScheduleSession}
+        checkNoOp={scheduleCheckNoOp}
+        className="border-t border-border/50 first:border-t-0"
+        draggingClassName="border-t border-border/50 bg-transparent opacity-35 first:border-t-0"
+      >
+        {sessionBody(session)}
+      </ReorderRow>
+    );
+  }
+
+  function emptyDayDropRow(date: string) {
+    if (!scheduleMoving) {
+      return (
+        <li className="list-none py-2 text-sm text-muted-foreground">
+          Nothing scheduled.
+        </li>
+      );
+    }
+    return (
+      <ReorderRow
+        rowId={emptyDayRowId(date)}
+        label={`Empty ${formatShort(date)}`}
+        isMoving={scheduleMoving}
+        dragId={scheduleDragId}
+        dragHeight={scheduleDragHeight}
+        dropIndicator={scheduleDropIndicator}
+        orderedIds={scheduleOrderedIds}
+        setDragId={setScheduleDragId}
+        setDragHeight={setScheduleDragHeight}
+        setDropIndicator={setScheduleDropIndicator}
+        onReorder={moveScheduleSession}
+        checkNoOp={scheduleCheckNoOp}
+        className="rounded-md"
+        draggingClassName="rounded-md border-2 border-ink/70 bg-transparent opacity-35"
+      >
+        <p className="px-1 py-3 text-sm text-muted-foreground">
+          Drop a session here
+        </p>
+      </ReorderRow>
     );
   }
 
@@ -2008,7 +2231,9 @@ export function StudyPlannerPanel() {
                   </h2>
                   <p className="mt-1 text-sm text-muted-foreground">
                     {plan.generatedSchedule
-                      ? `${plan.generatedSchedule.mode === "ai" ? "AI-enhanced" : "Rule-based"} · ${new Date(plan.generatedSchedule.generatedAt).toLocaleString()}`
+                      ? scheduleMoving
+                        ? "Drag the grips to reorder or move sessions between days."
+                        : `${plan.generatedSchedule.mode === "ai" ? "AI-enhanced" : "Rule-based"} · ${new Date(plan.generatedSchedule.generatedAt).toLocaleString()}`
                       : "Generate a plan to see your day list and week view."}
                   </p>
                 </div>
@@ -2031,6 +2256,33 @@ export function StudyPlannerPanel() {
                   >
                     Week
                   </button>
+                  {plan.generatedSchedule ? (
+                    <button
+                      type="button"
+                      className={
+                        scheduleMoving ? btnPrimaryClass : btnClass
+                      }
+                      aria-pressed={scheduleMoving}
+                      onClick={() => {
+                        setScheduleMoving((v) => {
+                          const next = !v;
+                          if (next) setWeekDayDetailDate(null);
+                          return next;
+                        });
+                        clearScheduleDrag();
+                      }}
+                      title={
+                        scheduleMoving
+                          ? "Finish rearranging sessions"
+                          : "Drag sessions to tweak the plan"
+                      }
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Move className="size-3.5" aria-hidden />
+                        {scheduleMoving ? "Done" : "Move"}
+                      </span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className={
@@ -2113,7 +2365,7 @@ export function StudyPlannerPanel() {
 
               {plan.generatedSchedule && scheduleMode === "list" && (
                 <div className="mt-4 space-y-3">
-                  {plan.generatedSchedule.days.map((day) => {
+                  {scheduleListDays.map((day) => {
                     const total = day.sessions.reduce(
                       (s, x) => s + x.minutes,
                       0,
@@ -2121,19 +2373,33 @@ export function StudyPlannerPanel() {
                     return (
                       <div
                         key={day.date}
-                        className="rounded-lg border border-border/70 bg-white/80 p-4"
+                        className={`rounded-lg border p-4 ${
+                          day.sessions.length
+                            ? "border-border/70 bg-white/80"
+                            : "border-dashed border-border/50 bg-white/40"
+                        }`}
                       >
                         <h3 className="mb-2 flex items-center gap-2 text-base font-semibold text-ink">
                           {formatShort(day.date)}
-                          <span className="rounded-full bg-seafoam/15 px-2 py-0.5 text-xs font-medium text-seafoam">
-                            {(total / 60).toFixed(1)}h
-                          </span>
+                          {day.sessions.length > 0 ? (
+                            <span className="rounded-full bg-seafoam/15 px-2 py-0.5 text-xs font-medium text-seafoam">
+                              {(total / 60).toFixed(1)}h
+                            </span>
+                          ) : null}
                         </h3>
-                        {day.sessions.map((session, idx) =>
-                          sessionRow(
-                            session,
-                            session.id || `${session.resourceId}-${idx}`,
-                          ),
+                        {day.sessions.length === 0 ? (
+                          <ul className="m-0 list-none p-0">
+                            {emptyDayDropRow(day.date)}
+                          </ul>
+                        ) : (
+                          <ul className="m-0 list-none p-0">
+                            {day.sessions.map((session, idx) =>
+                              sessionRow(
+                                session,
+                                session.id || `${session.resourceId}-${idx}`,
+                              ),
+                            )}
+                          </ul>
                         )}
                       </div>
                     );
@@ -2151,6 +2417,9 @@ export function StudyPlannerPanel() {
                       <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-7">
                         {week.map((cell) => {
                           const selected = weekDayDetailDate === cell.date;
+                          const inRange = scheduleListDays.some(
+                            (day) => day.date === cell.date,
+                          );
                           return (
                             <div
                               key={cell.date}
@@ -2184,47 +2453,107 @@ export function StudyPlannerPanel() {
                                 }{" "}
                                 {cell.label}
                               </strong>
-                              <div className="mt-2 space-y-1">
-                                {cell.sessions.slice(0, 4).map((s, i) => {
-                                  const color = subjectColorById.get(
-                                    s.subjectId,
-                                  );
-                                  const done = Boolean(s.done);
-                                  return (
-                                    <button
-                                      key={s.id || i}
-                                      type="button"
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        toggleSessionDone(s.id);
-                                      }}
-                                      className={`block w-full truncate rounded px-1.5 py-0.5 text-left ${
-                                        done
-                                          ? "bg-muted/60 text-muted-foreground line-through"
-                                          : color
-                                            ? ""
-                                            : "bg-seafoam/10 text-ink"
-                                      }`}
-                                      style={
-                                        !done && color
-                                          ? {
-                                              color,
-                                              backgroundColor: `${color}22`,
+                              {scheduleMoving && inRange ? (
+                                <ul className="mt-2 m-0 list-none space-y-1 p-0">
+                                  {cell.sessions.length === 0
+                                    ? emptyDayDropRow(cell.date)
+                                    : cell.sessions.map((s, i) => {
+                                        const color = subjectColorById.get(
+                                          s.subjectId,
+                                        );
+                                        const done = Boolean(s.done);
+                                        return (
+                                          <ReorderRow
+                                            key={s.id || i}
+                                            rowId={s.id}
+                                            label={`${s.subjectName}: ${s.title}`}
+                                            isMoving={scheduleMoving}
+                                            dragId={scheduleDragId}
+                                            dragHeight={scheduleDragHeight}
+                                            dropIndicator={
+                                              scheduleDropIndicator
                                             }
-                                          : undefined
-                                      }
-                                      title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
-                                    >
-                                      {s.title} {formatDuration(s.minutes)}
-                                    </button>
-                                  );
-                                })}
-                                {cell.sessions.length > 4 && (
-                                  <span className="text-muted-foreground">
-                                    +{cell.sessions.length - 4} more
-                                  </span>
-                                )}
-                              </div>
+                                            orderedIds={scheduleOrderedIds}
+                                            setDragId={setScheduleDragId}
+                                            setDragHeight={
+                                              setScheduleDragHeight
+                                            }
+                                            setDropIndicator={
+                                              setScheduleDropIndicator
+                                            }
+                                            onReorder={moveScheduleSession}
+                                            checkNoOp={scheduleCheckNoOp}
+                                            className="rounded px-0 py-0"
+                                            draggingClassName="rounded border-2 border-ink/70 bg-transparent opacity-35"
+                                          >
+                                            <div
+                                              className={`truncate rounded px-1.5 py-0.5 ${
+                                                done
+                                                  ? "bg-muted/60 text-muted-foreground line-through"
+                                                  : color
+                                                    ? ""
+                                                    : "bg-seafoam/10 text-ink"
+                                              }`}
+                                              style={
+                                                !done && color
+                                                  ? {
+                                                      color,
+                                                      backgroundColor: `${color}22`,
+                                                    }
+                                                  : undefined
+                                              }
+                                              title={`${s.subjectName}: ${s.title}`}
+                                            >
+                                              {s.title}{" "}
+                                              {formatDuration(s.minutes)}
+                                            </div>
+                                          </ReorderRow>
+                                        );
+                                      })}
+                                </ul>
+                              ) : (
+                                <div className="mt-2 space-y-1">
+                                  {cell.sessions.slice(0, 4).map((s, i) => {
+                                    const color = subjectColorById.get(
+                                      s.subjectId,
+                                    );
+                                    const done = Boolean(s.done);
+                                    return (
+                                      <button
+                                        key={s.id || i}
+                                        type="button"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          toggleSessionDone(s.id);
+                                        }}
+                                        className={`block w-full truncate rounded px-1.5 py-0.5 text-left ${
+                                          done
+                                            ? "bg-muted/60 text-muted-foreground line-through"
+                                            : color
+                                              ? ""
+                                              : "bg-seafoam/10 text-ink"
+                                        }`}
+                                        style={
+                                          !done && color
+                                            ? {
+                                                color,
+                                                backgroundColor: `${color}22`,
+                                              }
+                                            : undefined
+                                        }
+                                        title={`${done ? "Completed · " : ""}${s.subjectName}: ${s.title} (click to toggle)`}
+                                      >
+                                        {s.title} {formatDuration(s.minutes)}
+                                      </button>
+                                    );
+                                  })}
+                                  {cell.sessions.length > 4 && (
+                                    <span className="text-muted-foreground">
+                                      +{cell.sessions.length - 4} more
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -2236,7 +2565,8 @@ export function StudyPlannerPanel() {
 
               {plan.generatedSchedule &&
                 scheduleMode === "week" &&
-                weekDayDetailDate && (
+                weekDayDetailDate &&
+                !scheduleMoving && (
                   <div
                     className="fixed inset-0 z-40 flex items-end justify-center bg-ink/25 p-4 sm:items-center"
                     role="presentation"
@@ -2269,7 +2599,8 @@ export function StudyPlannerPanel() {
                             )}
                           </h3>
                           <p className="mt-1 text-sm text-muted-foreground">
-                            Check items off or open resource links.
+                            Check items off or open resource links. Use Move to
+                            drag sessions between days.
                           </p>
                         </div>
                         <button
@@ -2285,14 +2616,14 @@ export function StudyPlannerPanel() {
                           Nothing scheduled this day.
                         </p>
                       ) : (
-                        <div>
+                        <ul className="m-0 list-none p-0">
                           {weekDayDetailSessions.map((session, idx) =>
                             sessionRow(
                               session,
                               session.id || `${session.resourceId}-${idx}`,
                             ),
                           )}
-                        </div>
+                        </ul>
                       )}
                     </div>
                   </div>
