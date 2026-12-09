@@ -16,6 +16,7 @@ export const SYNC_STORAGE_KEYS = [
   "board-completed-display-v1",
   "hide-helper-descriptions-v1",
   "cs234-checklist-v1",
+  "study-planner.v1",
 ] as const;
 
 export type SyncStorageKey = (typeof SYNC_STORAGE_KEYS)[number];

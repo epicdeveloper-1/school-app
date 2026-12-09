@@ -374,6 +374,31 @@ export async function forcePullFromCloud(): Promise<void> {
   }
 }
 
+async function pushLocalKeysMissingFromCloud(
+  blobs: Map<string, CloudBlob>,
+): Promise<void> {
+  for (const key of SYNC_STORAGE_KEYS) {
+    if (blobs.has(blobDocumentId(key))) continue;
+    const local = await readLocalStorageValue(key);
+    if (local == null || local === "") continue;
+    try {
+      await writeCloudStorage(key, local);
+      const meta = await loadSyncMeta();
+      const now = Date.now();
+      meta.keys[key] = {
+        localUpdatedAt: meta.keys[key]?.localUpdatedAt ?? now,
+        lastAppliedCloudAt: meta.keys[key]?.lastAppliedCloudAt ?? null,
+      };
+      meta.lastSyncAt = now;
+      meta.lastError = null;
+      await saveSyncMeta(meta);
+      syncLog("pushed missing local key", key, "bytes", local.length);
+    } catch (err) {
+      console.error("push missing local key failed", key, err);
+    }
+  }
+}
+
 async function stopBlobSubscription(): Promise<void> {
   if (blobsUnsub) {
     blobsUnsub();
@@ -398,6 +423,9 @@ async function startForUser(uid: string, email: string | null): Promise<void> {
       const blobs = await fetchAllUserBlobs();
       syncLog("startup reconcile", "docs", blobs.size);
       await applyRemoteBlobs(blobs, "normal");
+      // Newly added sync keys (e.g. study-planner) exist locally but never in
+      // cloud — push those so web picks them up without requiring a re-edit.
+      await pushLocalKeysMissingFromCloud(blobs);
     } catch (err) {
       console.error("startup reconcile failed", err);
     }

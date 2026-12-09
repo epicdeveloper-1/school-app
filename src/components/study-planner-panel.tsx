@@ -283,31 +283,21 @@ export function StudyPlannerPanel() {
     void refreshHome();
   }, [refreshHome]);
 
-  /** Keep completion / show-on-board in sync when the board toggles the same sessions. */
+  /** Keep home list + open plan in sync with board toggles and cloud pulls. */
   useEffect(() => {
     return subscribeStudyPlanner(() => {
+      void refreshHome();
       const current = planRef.current;
       if (!current) return;
       void studyPlannerApi.getPlan(current.id).then((loaded) => {
         if (!loaded || planRef.current?.id !== loaded.id) return;
         const local = planRef.current;
         if (!local) return;
-        if (
-          local.showOnBoard === loaded.showOnBoard &&
-          JSON.stringify(local.generatedSchedule) ===
-            JSON.stringify(loaded.generatedSchedule)
-        ) {
-          return;
-        }
-        setPlanState({
-          ...local,
-          showOnBoard: loaded.showOnBoard,
-          generatedSchedule: loaded.generatedSchedule,
-          updatedAt: loaded.updatedAt,
-        });
+        if (JSON.stringify(local) === JSON.stringify(loaded)) return;
+        setPlanState(loaded);
       });
     });
-  }, []);
+  }, [refreshHome]);
 
   useEffect(() => {
     if (!exportMenuOpen) return;

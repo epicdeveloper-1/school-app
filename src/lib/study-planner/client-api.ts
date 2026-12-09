@@ -1,14 +1,11 @@
 "use client";
 
-import {
-  readLocalStorageValue,
-  writeLocalStorageValue,
-} from "@/lib/local-storage";
-import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
-import { generateSchedule } from "@/lib/study-planner/scheduler";
 import { listDueEvents } from "@/lib/due-events";
+import { readStorage, writeStorage } from "@/lib/storage";
 import { applyCalendarAvailability } from "@/lib/study-planner/calendar-availability";
 import { migratePlanFields } from "@/lib/study-planner/effort";
+import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
+import { generateSchedule } from "@/lib/study-planner/scheduler";
 import {
   DEFAULT_SETTINGS,
   createId,
@@ -18,7 +15,8 @@ import {
   type PlanSummary,
 } from "@/lib/study-planner/types";
 
-const STORAGE_KEY = "study-planner.v1";
+/** Keep in sync with SYNC_STORAGE_KEYS. */
+export const STORAGE_KEY = "study-planner.v1";
 
 type StoreBlob = {
   plans: Record<string, Plan>;
@@ -92,7 +90,7 @@ function toSummary(plan: Plan): PlanSummary {
 
 async function readStoreFromDisk(): Promise<StoreBlob> {
   try {
-    const raw = await readLocalStorageValue(STORAGE_KEY);
+    const raw = await readStorage(STORAGE_KEY);
     if (!raw) return { plans: {} };
     const parsed = JSON.parse(raw) as StoreBlob;
     if (!parsed || typeof parsed !== "object" || !parsed.plans) {
@@ -112,7 +110,15 @@ async function loadStore(): Promise<StoreBlob> {
 
 async function saveStore(store: StoreBlob): Promise<void> {
   memoryStore = store;
-  await writeLocalStorageValue(STORAGE_KEY, JSON.stringify(store));
+  // writeStorage mirrors to Firestore when signed in (SYNC_STORAGE_KEYS).
+  await writeStorage(STORAGE_KEY, JSON.stringify(store));
+  notifyStudyPlanner();
+}
+
+/** Reload after cloud pull / external edits so the in-memory cache matches disk. */
+export async function reloadStudyPlannerStoreFromDisk(): Promise<void> {
+  memoryStore = null;
+  await loadStore();
   notifyStudyPlanner();
 }
 
@@ -231,6 +237,15 @@ export const studyPlannerApi: StudyPlannerApi = {
     const store = await loadStore();
     store.plans[plan.id] = plan;
     await saveStore(store);
+    // Refresh today's desktop backup folder once a plan exists (best-effort).
+    // Dynamic import avoids a client-api ↔ cloud-sync cycle via desktop-backup.
+    void import("@/lib/desktop-backup")
+      .then(({ requestDesktopBackup }) =>
+        requestDesktopBackup({ reason: "study-plan-created" }),
+      )
+      .catch(() => {
+        /* backup is best-effort */
+      });
     return plan;
   },
 

@@ -73,11 +73,17 @@ let started = false;
 let running = false;
 let checkTimer: ReturnType<typeof setInterval> | null = null;
 
+type BackupRunOptions = {
+  /** When true, refresh today's folder even if a backup already ran today. */
+  force?: boolean;
+  reason?: string;
+};
+
 /**
- * After cloud sync's first pass (or immediately if Firebase is off), copy all
- * desktop storage JSON into userData/backups/YYYY-MM-DD once per local day.
+ * Copy all desktop storage JSON into userData/backups/YYYY-MM-DD.
+ * Daily lifecycle skips when today's folder already exists unless force is set.
  */
-async function maybeRunDailyBackup(): Promise<void> {
+async function runDesktopBackup(options: BackupRunOptions = {}): Promise<void> {
   if (!hasDesktopBridge()) return;
   const backupDaily = window.weeklyStrategy?.backupDaily;
   if (!backupDaily) return;
@@ -89,12 +95,17 @@ async function maybeRunDailyBackup(): Promise<void> {
 
     const meta = await loadMeta();
     const today = localDayStamp();
-    if (!isBackupDue(meta, today)) {
+    if (!options.force && !isBackupDue(meta, today)) {
       backupLog("skip — already backed up", meta.lastBackupDay);
       return;
     }
 
-    backupLog("starting daily backup for", today);
+    backupLog(
+      options.force ? "starting forced backup" : "starting daily backup",
+      "for",
+      today,
+      options.reason ? `(${options.reason})` : "",
+    );
     const result = await backupDaily();
     if (!result.ok) {
       const error = result.error ?? "Backup failed.";
@@ -125,6 +136,20 @@ async function maybeRunDailyBackup(): Promise<void> {
   } finally {
     running = false;
   }
+}
+
+async function maybeRunDailyBackup(): Promise<void> {
+  await runDesktopBackup();
+}
+
+/**
+ * Refresh today's desktop backup folder (e.g. right after a study plan is created).
+ * No-op outside Electron. Safe to fire-and-forget.
+ */
+export async function requestDesktopBackup(options?: {
+  reason?: string;
+}): Promise<void> {
+  await runDesktopBackup({ force: true, reason: options?.reason });
 }
 
 /**

@@ -21,6 +21,7 @@ import { reloadHideHelperDescriptionsFromDisk } from "./hide-helper-descriptions
 import { readStorage, writeStorage } from "./storage";
 import { reloadDueEventsStoreFromDisk } from "./due-events";
 import { reloadRecurringTodosStoreFromDisk } from "./recurring-todos";
+import { reloadStudyPlannerStoreFromDisk } from "./study-planner/client-api";
 import { loadTagRegistry } from "./tag-registry";
 import {
   STORAGE_KEY,
@@ -44,6 +45,7 @@ export async function reloadAllAppDataStores(): Promise<void> {
   await reloadBoardCompletedDisplayFromDisk();
   await reloadHideHelperDescriptionsFromDisk();
   await reloadCs234ChecklistFromDisk();
+  await reloadStudyPlannerStoreFromDisk();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(DATA_SYNC_EVENT));
   }
