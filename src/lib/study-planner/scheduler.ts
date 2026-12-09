@@ -3,7 +3,9 @@ import {
   effectiveDeadline as subjectEffectiveDeadline,
   hasEffortCurves,
   subjectDayStudyMinutes,
-  subjectWeightOnDay
+  subjectLastStudyDate,
+  subjectWeightOnDay,
+  syncEffortCurves
 } from './effort'
 import {
   MAX_PLAN_HORIZON_DAYS,
@@ -76,6 +78,8 @@ interface WorkItem {
   remainingMinutes: number
   priority: number
   examDate: string
+  /** Last day this subject can study (exam day, or day before if exam−2h is before wake). */
+  lastStudyDate: string
   effectiveDeadline: string
   /** Split across days only when true; otherwise must fit on one day. */
   dividable: boolean
@@ -122,6 +126,11 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
     resources.sort((a, b) => sampleFinalRank(a.title) - sampleFinalRank(b.title))
 
     const deadline = effectiveDeadline(subject, plan.settings)
+    const lastStudyDate = subjectLastStudyDate(
+      subject,
+      plan.settings,
+      plan.dayAvailability
+    )
     for (const resource of resources) {
       const hours = Math.max(0, resource.hours ?? 0)
       if (hours <= 0) continue
@@ -134,6 +143,7 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
         remainingMinutes: Math.round(hours * 60),
         priority: clamp(resource.priority ?? 3, 1, 5),
         examDate: subject.examDate,
+        lastStudyDate,
         effectiveDeadline: deadline,
         dividable: Boolean(resource.dividable)
       })
@@ -208,13 +218,13 @@ function yieldToUi(): Promise<void> {
 function dayWeight(
   plan: Plan,
   subjectId: string,
-  examDate: string,
+  lastStudyDate: string,
   day: string,
   useCurves: boolean
 ): number {
-  if (day > examDate) return 0
+  if (day > lastStudyDate) return 0
   if (!useCurves) return 1
-  return subjectWeightOnDay(plan.effortCurves ?? [], subjectId, day, examDate)
+  return subjectWeightOnDay(plan.effortCurves ?? [], subjectId, day, lastStudyDate)
 }
 
 /**
@@ -225,15 +235,15 @@ function dayWeight(
 function remainingWeightMass(
   plan: Plan,
   subjectId: string,
-  examDate: string,
+  lastStudyDate: string,
   fromDay: string,
   studyDayList: string[],
   useCurves: boolean
 ): number {
   let sum = 0
   for (const d of studyDayList) {
-    if (d < fromDay || d > examDate) continue
-    sum += dayWeight(plan, subjectId, examDate, d, useCurves)
+    if (d < fromDay || d > lastStudyDate) continue
+    sum += dayWeight(plan, subjectId, lastStudyDate, d, useCurves)
   }
   return sum
 }
@@ -273,14 +283,19 @@ function subjectTargetsForDay(
   for (const subject of plan.subjects) {
     const remaining = subjectRemainingMinutes(items, subject.id)
     if (remaining <= 0) continue
-    if (day > subject.examDate) continue
+    const lastStudy = subjectLastStudyDate(
+      subject,
+      plan.settings,
+      plan.dayAvailability
+    )
+    if (day > lastStudy) continue
 
-    const w = dayWeight(plan, subject.id, subject.examDate, day, useCurves)
+    const w = dayWeight(plan, subject.id, lastStudy, day, useCurves)
     if (w <= 0) continue
 
     let dayCount = 0
     for (const d of studyDayList) {
-      if (d < day || d > subject.examDate) continue
+      if (d < day || d > lastStudy) continue
       dayCount += 1
     }
     if (dayCount <= 0) continue
@@ -288,7 +303,7 @@ function subjectTargetsForDay(
     const mass = remainingWeightMass(
       plan,
       subject.id,
-      subject.examDate,
+      lastStudy,
       day,
       studyDayList,
       useCurves
@@ -441,7 +456,7 @@ function allocateDay(
   function pickNextHead(exclude: Set<string>): WorkItem | null {
     const heads = activeResourceHeads(items).filter((item) => {
       if (exclude.has(item.subjectId)) return false
-      if (item.examDate < day) return false
+      if (item.lastStudyDate < day) return false
       const target = targets.get(item.subjectId) ?? 0
       if (target <= 0) return false
       const already = subjectMinutes[item.subjectId] ?? 0
@@ -495,7 +510,7 @@ function allocateDay(
       const laterMass = remainingWeightMass(
         plan,
         item.subjectId,
-        item.examDate,
+        item.lastStudyDate,
         // next study day after today
         studyDayList.find((d) => d > day) ?? '9999-99-99',
         studyDayList,
@@ -553,6 +568,8 @@ export async function generateSchedule(
       }))
     }))
   }
+  // Honour examTime (study ends 2h before; skip day if that is before wake).
+  planCopy.effortCurves = syncEffortCurves(planCopy)
 
   onProgress?.({
     phase: 'scheduling',
@@ -613,7 +630,7 @@ export async function generateSchedule(
   })
   await yieldToUi()
 
-  // leftover minutes get packed onto last available day on/before the exam
+  // leftover minutes get packed onto last usable study day (exam−2h aware)
   const leftover = items
     .filter((i) => i.remainingMinutes > 0)
     .sort((a, b) => sampleFinalRank(a.title) - sampleFinalRank(b.title))
@@ -624,8 +641,8 @@ export async function generateSchedule(
     }
     const targetDay =
       scheduleDays
-        .filter((d) => parseDate(d.date) <= parseDate(item.examDate))
-        .at(-1)?.date ?? item.examDate
+        .filter((d) => parseDate(d.date) <= parseDate(item.lastStudyDate))
+        .at(-1)?.date ?? item.lastStudyDate
     let day = scheduleDays.find((d) => d.date === targetDay)
     if (!day) {
       day = { date: targetDay, sessions: [] }

@@ -113,6 +113,9 @@ export function weightOnDay(curve: SubjectEffortCurve | undefined, day: string):
   return clampWeight(sorted[sorted.length - 1].weight)
 }
 
+/** Study on exam day must finish this many minutes before `examTime`. */
+export const EXAM_DAY_STUDY_LEAD_MINUTES = 120
+
 export function subjectWeightOnDay(
   curves: SubjectEffortCurve[],
   subjectId: string,
@@ -125,7 +128,8 @@ export function subjectWeightOnDay(
 }
 
 /**
- * On a subject's exam day, study must end at least 1 hour before `examTime`.
+ * On a subject's exam day, study must end at least
+ * {@link EXAM_DAY_STUDY_LEAD_MINUTES} before `examTime`.
  * Returns the capped window end in minutes-from-midnight, or the normal
  * day-window end when it is not exam day / no exam time is set.
  * Returns null when the day has no usable window.
@@ -141,10 +145,45 @@ export function subjectStudyUntilMins(
   if (day !== subject.examDate || !subject.examTime) return window.untilMins
   const examMins = parseClockTime(subject.examTime)
   if (examMins == null) return window.untilMins
-  return Math.min(window.untilMins, examMins - 60)
+  return Math.min(window.untilMins, examMins - EXAM_DAY_STUDY_LEAD_MINUTES)
 }
 
-/** Max study minutes for one subject on a day (honours exam−1h on exam day). */
+/**
+ * True when this subject still has a usable study window on `day`.
+ * Exam day with a set `examTime` only counts if wake/start is strictly
+ * before (exam − 2h); otherwise the day is skipped.
+ */
+export function subjectCanStudyOnDay(
+  subject: Subject,
+  day: string,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined
+): boolean {
+  if (day > subject.examDate) return false
+  if (day !== subject.examDate || !subject.examTime) return true
+  const window = dayWindow(day, settings, availability)
+  if (!window) return false
+  const until = subjectStudyUntilMins(subject, day, settings, availability)
+  return until != null && until > window.fromMins
+}
+
+/**
+ * Last calendar day this subject can study: exam day when the morning
+ * window is usable, otherwise the day before (e.g. 12:30 exam with a
+ * 13:30 wake time).
+ */
+export function subjectLastStudyDate(
+  subject: Subject,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined
+): string {
+  if (subjectCanStudyOnDay(subject, subject.examDate, settings, availability)) {
+    return subject.examDate
+  }
+  return toIso(addDays(parseDate(subject.examDate), -1))
+}
+
+/** Max study minutes for one subject on a day (honours exam−2h on exam day). */
 export function subjectDayStudyMinutes(
   subject: Subject,
   day: string,
@@ -220,17 +259,21 @@ export function dayCapacityMinutes(
   return Math.min(dailyCap, windowMins)
 }
 
-/** Seed flat weight=1 from plan start through each subject's exam day. */
+/** Seed flat weight=1 from plan start through each subject's last study day. */
 export function seedEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
   const start = planStartDate(plan.settings, today)
   return plan.subjects.map((subject) => {
-    const exam = subject.examDate
-    const end = exam < start ? start : exam
+    const lastStudy = subjectLastStudyDate(
+      subject,
+      plan.settings,
+      plan.dayAvailability
+    )
+    const end = lastStudy < start ? start : lastStudy
     const keyframes: EffortKeyframe[] = [{ date: start, weight: 1 }]
     if (end !== start) {
       keyframes.push({ date: end, weight: 1 })
     }
-    // Drop to 0 the day after the exam so later days don't keep weight.
+    // Drop to 0 the day after so later days don't keep weight.
     const after = toIso(addDays(parseDate(end), 1))
     keyframes.push({ date: after, weight: 0 })
     return { subjectId: subject.id, keyframes }
@@ -240,7 +283,7 @@ export function seedEffortCurves(plan: Plan, today = new Date()): SubjectEffortC
 /**
  * Keep existing curves for known subjects; seed any missing subjects.
  * Drop curves for removed subjects. Clamp each curve through that
- * subject's exam day (weight 0 the day after).
+ * subject's last usable study day (weight 0 the day after).
  */
 export function syncEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
   const existing = new Map(
@@ -250,15 +293,17 @@ export function syncEffortCurves(plan: Plan, today = new Date()): SubjectEffortC
   const start = planStartDate(plan.settings, today)
   return seeded.map((seed) => {
     const subject = plan.subjects.find((s) => s.id === seed.subjectId)
-    const exam = subject?.examDate
+    const lastStudy = subject
+      ? subjectLastStudyDate(subject, plan.settings, plan.dayAvailability)
+      : null
     const prev = existing.get(seed.subjectId)
     if (prev?.keyframes?.length) {
       let keyframes = prev.keyframes
         .map((k) => ({ date: k.date, weight: clampWeight(k.weight) }))
-        .filter((k) => !exam || k.date <= exam)
+        .filter((k) => !lastStudy || k.date <= lastStudy)
         .sort((a, b) => a.date.localeCompare(b.date))
-      if (exam) {
-        const end = exam < start ? start : exam
+      if (lastStudy) {
+        const end = lastStudy < start ? start : lastStudy
         if (keyframes.length && !keyframes.some((k) => k.date === end)) {
           const last = keyframes[keyframes.length - 1]
           keyframes.push({ date: end, weight: last.weight })

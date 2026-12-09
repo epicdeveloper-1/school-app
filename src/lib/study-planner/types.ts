@@ -67,7 +67,7 @@ export interface Subject {
   /** Box-tag id — drives the colour used wherever this course name appears. */
   tagId?: string | null
   examDate: string
-  /** Exam start `HH:mm`. Study on exam day stops 1h before this. */
+  /** Exam start `HH:mm`. Study on exam day stops 2h before this. */
   examTime?: string | null
   resources: Resource[]
   miscResources: MiscResource[]

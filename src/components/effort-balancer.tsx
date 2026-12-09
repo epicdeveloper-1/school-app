@@ -21,12 +21,14 @@ import {
   seedEffortCurves,
   setKeyframe,
   setKeyframes,
+  subjectLastStudyDate,
   subjectWeightOnDay,
   syncEffortCurves,
 } from "@/lib/study-planner/effort";
 import type {
   DayAvailability,
   Plan,
+  Subject,
   SubjectEffortCurve,
   Weekday,
 } from "@/lib/study-planner/types";
@@ -268,13 +270,23 @@ export function EffortBalancer({
     );
   }
 
-  function examDateFor(subjectId: string): string | null {
-    return plan.subjects.find((s) => s.id === subjectId)?.examDate ?? null;
+  function subjectFor(subjectId: string): Subject | undefined {
+    return plan.subjects.find((s) => s.id === subjectId);
+  }
+
+  function lastStudyDateFor(subjectId: string): string | null {
+    const subject = subjectFor(subjectId);
+    if (!subject) return null;
+    return subjectLastStudyDate(
+      subject,
+      plan.settings,
+      plan.dayAvailability,
+    );
   }
 
   function weightForSubjectDay(subjectId: string, date: string): number {
-    const examDate = examDateFor(subjectId);
-    if (examDate && date > examDate) return 0;
+    const lastStudy = lastStudyDateFor(subjectId);
+    if (lastStudy && date > lastStudy) return 0;
     const activeDragSubject = dragRef.current?.subjectId ?? selectedSubjectId;
     if (
       dragWeights &&
@@ -283,7 +295,7 @@ export function EffortBalancer({
     ) {
       return dragWeights[date];
     }
-    return subjectWeightOnDay(curves, subjectId, date, examDate);
+    return subjectWeightOnDay(curves, subjectId, date, lastStudy);
   }
 
   function selectDate(date: string, subjectId = selectedSubjectId) {
@@ -305,21 +317,21 @@ export function EffortBalancer({
 
     // Only the selected subject is interactive; dots never switch subjects.
     if (subjectId !== selectedSubjectId) return;
-    const examDate = examDateFor(subjectId);
-    if (examDate && date > examDate) return;
+    const lastStudy = lastStudyDateFor(subjectId);
+    if (lastStudy && date > lastStudy) return;
 
     const svg = svgRef.current;
     if (!svg) return;
 
-    const subjectDates = examDate
-      ? dates.filter((d) => d <= examDate)
+    const subjectDates = lastStudy
+      ? dates.filter((d) => d <= lastStudy)
       : dates;
 
     if (e.shiftKey) {
       const anchor =
-        selectedDate && (!examDate || selectedDate <= examDate)
+        selectedDate && (!lastStudy || selectedDate <= lastStudy)
           ? selectedDate
-          : selectedDates.filter((d) => !examDate || d <= examDate).at(-1) ??
+          : selectedDates.filter((d) => !lastStudy || d <= lastStudy).at(-1) ??
             date;
       const range = datesBetween(subjectDates, anchor, date);
       setSelectedDates(range);
@@ -332,7 +344,7 @@ export function EffortBalancer({
         const next = prev.includes(date)
           ? prev.filter((d) => d !== date)
           : [...prev, date]
-              .filter((d) => !examDate || d <= examDate)
+              .filter((d) => !lastStudy || d <= lastStudy)
               .sort();
         return next;
       });
@@ -344,7 +356,7 @@ export function EffortBalancer({
       selectedDates.includes(date) && selectedDates.length > 0
         ? selectedDates
         : [date]
-    ).filter((d) => !examDate || d <= examDate);
+    ).filter((d) => !lastStudy || d <= lastStudy);
     if (!selectedDates.includes(date)) {
       setSelectedDates([date]);
     }
@@ -357,7 +369,7 @@ export function EffortBalancer({
         curves,
         subjectId,
         d,
-        examDate,
+        lastStudy,
       );
     }
 
@@ -579,11 +591,16 @@ export function EffortBalancer({
                     setSelectedSubjectId(s.id);
                     setSelectedDates([]);
                     if (selectedDate) {
+                      const lastStudy = subjectLastStudyDate(
+                        s,
+                        plan.settings,
+                        plan.dayAvailability,
+                      );
                       const w = subjectWeightOnDay(
                         curves,
                         s.id,
                         selectedDate,
-                        s.examDate,
+                        lastStudy,
                       );
                       setWeightDraft(String(Math.round(w * 100) / 100));
                     }
@@ -732,13 +749,18 @@ export function EffortBalancer({
                 );
               })}
 
-              {/* effort polylines + dots through each subject's exam day */}
+              {/* effort polylines + dots through each subject's last study day */}
               {plan.subjects.map((subject, si) => {
                 const color = colorFor(subject.id, si);
                 const active = selectedSubjectId === subject.id;
+                const lastStudy = subjectLastStudyDate(
+                  subject,
+                  plan.settings,
+                  plan.dayAvailability,
+                );
                 const subjectDates = dates
                   .map((date, i) => ({ date, i }))
-                  .filter(({ date }) => date <= subject.examDate);
+                  .filter(({ date }) => date <= lastStudy);
                 const points = subjectDates
                   .map(({ date, i }) => {
                     const w = weightForSubjectDay(subject.id, date);
@@ -761,7 +783,11 @@ export function EffortBalancer({
                       const w = weightForSubjectDay(subject.id, date);
                       const multi = active && selectedDates.includes(date);
                       const r = active ? (multi ? 5.5 : 4.5) : 2.75;
-                      const isExamDay = date === subject.examDate;
+                      const isLastStudyDay = date === lastStudy;
+                      const skippedExamMorning =
+                        isLastStudyDay &&
+                        lastStudy < subject.examDate &&
+                        Boolean(subject.examTime);
                       return (
                         <circle
                           key={`${subject.id}-${date}`}
@@ -770,9 +796,15 @@ export function EffortBalancer({
                           r={r}
                           fill={color}
                           stroke={
-                            multi ? "#111827" : isExamDay ? color : "#fff"
+                            multi
+                              ? "#111827"
+                              : isLastStudyDay
+                                ? color
+                                : "#fff"
                           }
-                          strokeWidth={multi ? 2 : isExamDay ? 2 : 1.25}
+                          strokeWidth={
+                            multi ? 2 : isLastStudyDay ? 2 : 1.25
+                          }
                           opacity={
                             selectedSubjectId && !active ? 0.35 : 1
                           }
@@ -794,10 +826,12 @@ export function EffortBalancer({
                           <title>
                             {subject.name}: {Math.round(w * 100) / 100} on{" "}
                             {formatShort(date)}
-                            {isExamDay
-                              ? subject.examTime
-                                ? ` (exam ${formatClockTime(subject.examTime)}; study ends 1h before)`
-                                : " (exam day)"
+                            {isLastStudyDay
+                              ? skippedExamMorning
+                                ? ` (last study day; exam ${formatClockTime(subject.examTime!)} next day — before wake)`
+                                : subject.examTime
+                                  ? ` (exam ${formatClockTime(subject.examTime)}; study ends 2h before)`
+                                  : " (exam day)"
                               : ""}
                             {active
                               ? " — drag to set; Shift-click range; Ctrl/Cmd-click toggle"

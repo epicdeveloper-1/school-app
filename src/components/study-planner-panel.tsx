@@ -445,10 +445,20 @@ export function StudyPlannerPanel() {
   function updateSettings(patch: Partial<PlanSettings>) {
     const current = planRef.current;
     if (!current) return;
-    persist({
+    const next = {
       ...current,
       settings: { ...current.settings, ...patch },
-    });
+    };
+    // Day-start/end changes can make an exam morning unusable — resync curves.
+    if (
+      "defaultDayStart" in patch ||
+      "defaultDayEnd" in patch ||
+      "startDate" in patch
+    ) {
+      persist(withSyncedCurves(next));
+      return;
+    }
+    persist(next);
   }
 
   function updateBalancer(patch: {
@@ -457,13 +467,17 @@ export function StudyPlannerPanel() {
   }) {
     const current = planRef.current;
     if (!current) return;
-    persist({
+    const next = {
       ...current,
       ...(patch.effortCurves ? { effortCurves: patch.effortCurves } : {}),
       ...(patch.dayAvailability
         ? { dayAvailability: patch.dayAvailability }
         : {}),
-    });
+    };
+    // Availability can open/close an exam morning — keep curve ends in sync.
+    persist(
+      patch.dayAvailability ? withSyncedCurves(next) : next,
+    );
   }
 
   function withSyncedCurves(next: Plan): Plan {
@@ -1489,7 +1503,9 @@ export function StudyPlannerPanel() {
                           }
                         />
                         <HelperText className="mt-1 text-xs text-muted-foreground">
-                          Study on exam day ends 1 hour before this time.
+                          Study on exam day ends 2 hours before this time. If
+                          that is before your wake/start time, that day is
+                          skipped.
                         </HelperText>
                       </div>
                     </div>
