@@ -69,6 +69,21 @@ function sampleFinalRank(title: string): number {
   return isSampleFinal(title) ? 1 : 0
 }
 
+/** Stable within-day order: priority/resource order, Sample Finals last. */
+function sortSessionsByResourceOrder(
+  sessions: ScheduleSession[],
+  orderIndex: Map<string, number>
+): void {
+  sessions.sort((a, b) => {
+    const sampleDiff = sampleFinalRank(a.title) - sampleFinalRank(b.title)
+    if (sampleDiff !== 0) return sampleDiff
+    const oa = orderIndex.get(a.resourceId) ?? Number.POSITIVE_INFINITY
+    const ob = orderIndex.get(b.resourceId) ?? Number.POSITIVE_INFINITY
+    if (oa !== ob) return oa - ob
+    return a.title.localeCompare(b.title)
+  })
+}
+
 interface WorkItem {
   subjectId: string
   subjectName: string
@@ -467,6 +482,9 @@ function allocateDay(
     if (heads.length === 0) return null
 
     heads.sort((a, b) => {
+      // Never start a Sample Final while another subject's quiz/review is ready.
+      const sampleDiff = sampleFinalRank(a.title) - sampleFinalRank(b.title)
+      if (sampleDiff !== 0) return sampleDiff
       const ta = (targets.get(a.subjectId) ?? 0) - (subjectMinutes[a.subjectId] ?? 0)
       const tb = (targets.get(b.subjectId) ?? 0) - (subjectMinutes[b.subjectId] ?? 0)
       if (Math.abs(tb - ta) > 0.5) return tb - ta
@@ -792,6 +810,10 @@ export async function generateSchedule(
 
   const useCurves = hasEffortCurves(planCopy.effortCurves)
   const items = buildWorkItems(planCopy, options?.resourceOrders)
+  const resourceOrderIndex = new Map<string, number>()
+  items.forEach((item, index) => {
+    resourceOrderIndex.set(item.resourceId, index)
+  })
   const { days, truncated: horizonTruncated } = studyDays(planCopy, items)
   const scheduleDays: ScheduleDay[] = []
   const clarifications = [...(options?.clarifications ?? [])]
@@ -900,6 +922,11 @@ export async function generateSchedule(
   })
   await yieldToUi()
   rebalanceScheduleDays(scheduleDays, planCopy, days)
+
+  // Rebalance/leftover append sessions; restore priority order with Sample Finals last.
+  for (const day of scheduleDays) {
+    sortSessionsByResourceOrder(day.sessions, resourceOrderIndex)
+  }
 
   if (horizonTruncated) {
     clarifications.push(
