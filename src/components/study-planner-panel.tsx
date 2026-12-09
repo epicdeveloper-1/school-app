@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ExternalLink } from "lucide-react";
 import { EffortBalancer } from "@/components/effort-balancer";
 import { HelperText } from "@/components/helper-text";
 import { useTags } from "@/components/tags-provider";
@@ -766,8 +767,9 @@ export function StudyPlannerPanel() {
         mode === "ai"
           ? await studyPlannerApi.generateAi(current)
           : await studyPlannerApi.generateRules(current);
+      const base = result.plan ?? planRef.current!;
       persist({
-        ...planRef.current!,
+        ...base,
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
@@ -1128,9 +1130,11 @@ export function StudyPlannerPanel() {
                                         href={r.url}
                                         target="_blank"
                                         rel="noreferrer"
-                                        className="text-seafoam underline-offset-2 hover:underline"
+                                        aria-label="Open link"
+                                        title="Open link"
+                                        className="inline-flex align-middle text-seafoam hover:opacity-80"
                                       >
-                                        link
+                                        <ExternalLink className="size-3.5" />
                                       </a>
                                     </>
                                   ) : null}
@@ -1793,9 +1797,11 @@ export function StudyPlannerPanel() {
                                       href={session.url}
                                       target="_blank"
                                       rel="noreferrer"
-                                      className="text-seafoam underline-offset-2 hover:underline"
+                                      aria-label="Open link"
+                                      title="Open link"
+                                      className="inline-flex align-middle text-seafoam hover:opacity-80"
                                     >
-                                      link
+                                      <ExternalLink className="size-3.5" />
                                     </a>
                                   </>
                                 )}
