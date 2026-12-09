@@ -8,7 +8,6 @@ import {
 import {
   MAX_PLAN_HORIZON_DAYS,
   MAX_SCHEDULE_SESSIONS,
-  SETTINGS_FALLBACKS,
   createId,
   type GenerateProgress,
   type GeneratedSchedule,
@@ -83,7 +82,6 @@ interface WorkItem {
   priority: number
   examDate: string
   effectiveDeadline: string
-  isReview: boolean
 }
 
 function effectiveDeadline(subject: Subject, settings: PlanSettings): string {
@@ -131,8 +129,7 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
         remainingMinutes: Math.round(hours * 60),
         priority: clamp(resource.priority ?? 3, 1, 5),
         examDate: subject.examDate,
-        effectiveDeadline: deadline,
-        isReview: false
+        effectiveDeadline: deadline
       })
     }
   }
@@ -279,7 +276,6 @@ function allocateDay(
   day: string,
   items: WorkItem[],
   plan: Plan,
-  reviewPool: WorkItem[],
   useCurves: boolean
 ): ScheduleSession[] {
   const restWd = isRestWeekday(parseDate(day), plan.settings.restWeekdays ?? [])
@@ -314,11 +310,6 @@ function allocateDay(
     )
   }
 
-  const sessionMinutes =
-    plan.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes
-  const safetyBuffer =
-    plan.settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays
-  const reviewBlock = Math.max(15, sessionMinutes)
   const sessions: ScheduleSession[] = []
   let used = 0
   let lastSubjectId: string | null = null
@@ -335,45 +326,34 @@ function allocateDay(
     return Math.min(soft, hard)
   }
 
-  function placeSession(item: WorkItem, mins: number, isReview: boolean) {
-    if (!isReview) item.remainingMinutes -= mins
+  function placeSession(item: WorkItem, mins: number) {
+    item.remainingMinutes -= mins
     sessions.push(
       makeSession({
         subjectId: item.subjectId,
         resourceId: item.resourceId,
         subjectName: item.subjectName,
-        title: isReview ? `Review: ${item.title}` : item.title,
+        title: item.title,
         minutes: mins,
-        url: item.url,
-        isReview
+        url: item.url
       })
     )
     used += mins
     lastSubjectId = item.subjectId
     subjectMinutes[item.subjectId] = (subjectMinutes[item.subjectId] ?? 0) + mins
-    if (!isReview && item.remainingMinutes <= 0) {
-      reviewPool.push({ ...item, remainingMinutes: 0, isReview: true })
-    }
   }
 
   /** Schedule as much of one whole resource as fits — never chop by session size. */
   function placeWholeResource(item: WorkItem, room: number, dayRemaining: number): boolean {
     const mins = Math.min(item.remainingMinutes, dayRemaining, room)
     if (!canPlaceMinutes(mins, item.remainingMinutes)) return false
-    placeSession(item, mins, false)
+    // Don't leave an unusable stub (<15m) for another day (e.g. 178 + 2).
+    const leftover = item.remainingMinutes - mins
+    if (leftover > 0 && leftover < 15) return false
+    placeSession(item, mins)
     return true
   }
 
-  const nearExamReview =
-    items.some((i) => {
-      const daysLeft = daysBetween(parseDate(day), parseDate(i.examDate))
-      return daysLeft >= 0 && daysLeft <= safetyBuffer + 3
-    }) && reviewPool.length > 0
-
-  const reviewBudget = nearExamReview
-    ? Math.min(Math.round(budget * 0.25), reviewBlock * 2)
-    : 0
-  let reviewUsed = 0
   // Belt-and-suspenders: never spin forever even if caps misbehave.
   const maxIters = Math.max(64, Math.ceil(budget / 15) * 4 + 16)
   let iters = 0
@@ -386,39 +366,6 @@ function allocateDay(
   while (used < budget && iters++ < maxIters) {
     const remaining = budget - used
     if (remaining <= 0) break
-
-    if (reviewBudget > 0 && reviewUsed < reviewBudget && reviewPool.length > 0) {
-      const reviewItem = reviewPool[reviewUsed % reviewPool.length]
-      // Skip review for subjects with zero weight when curves are active.
-      if (weightBySubject && (weightBySubject.get(reviewItem.subjectId) ?? 0) <= 0) {
-        reviewUsed = reviewBudget
-        continue
-      }
-      if (hardFull.has(reviewItem.subjectId)) {
-        reviewUsed = reviewBudget
-        continue
-      }
-      const reviewAlready = subjectMinutes[reviewItem.subjectId] ?? 0
-      const reviewCap = cappedSubjectBudget(reviewItem.subjectId)
-      const reviewRoom = reviewCap - reviewAlready
-      if (reviewRoom < 15) {
-        reviewUsed = reviewBudget
-        continue
-      }
-      const mins = Math.min(
-        reviewBlock,
-        reviewBudget - reviewUsed,
-        remaining,
-        reviewRoom
-      )
-      if (mins < 15) {
-        reviewUsed = reviewBudget
-        continue
-      }
-      placeSession(reviewItem, mins, true)
-      reviewUsed += mins
-      continue
-    }
 
     const item = pickNextItem(items, day, lastSubjectId, weightBySubject, excludeToday())
     if (!item) break
@@ -511,10 +458,7 @@ export async function generateSchedule(
   const useCurves = hasEffortCurves(planCopy.effortCurves)
   const items = buildWorkItems(planCopy, options?.resourceOrders)
   const { days, truncated: horizonTruncated } = studyDays(planCopy, items)
-  const reviewPool: WorkItem[] = []
   const scheduleDays: ScheduleDay[] = []
-  const safetyBuffer =
-    planCopy.settings.safetyBufferDays ?? SETTINGS_FALLBACKS.safetyBufferDays
   const clarifications = [...(options?.clarifications ?? [])]
   let sessionBudget = MAX_SCHEDULE_SESSIONS
   let sessionsCapped = false
@@ -522,15 +466,7 @@ export async function generateSchedule(
   for (let i = 0; i < days.length; i++) {
     const day = days[i]
     const remaining = items.reduce((sum, it) => sum + it.remainingMinutes, 0)
-    if (remaining <= 0 && reviewPool.length === 0) break
-    if (remaining <= 0) {
-      // only review sessions on leftover near-exam days
-      const hasNearExam = items.some((it) => {
-        const daysLeft = daysBetween(parseDate(day), parseDate(it.examDate))
-        return daysLeft >= 0 && daysLeft <= safetyBuffer + 3
-      })
-      if (!hasNearExam) continue
-    }
+    if (remaining <= 0) break
 
     if (i === 0 || i % 2 === 0 || i === days.length - 1) {
       onProgress?.({
@@ -542,7 +478,7 @@ export async function generateSchedule(
       await yieldToUi()
     }
 
-    const sessions = allocateDay(day, items, planCopy, reviewPool, useCurves)
+    const sessions = allocateDay(day, items, planCopy, useCurves)
     if (sessions.length === 0) continue
 
     if (sessions.length > sessionBudget) {
@@ -598,8 +534,7 @@ export async function generateSchedule(
           subjectName: item.subjectName,
           title: `${item.title} (overflow)`,
           minutes: item.remainingMinutes,
-          url: item.url,
-          isReview: false
+          url: item.url
         })
       )
       item.remainingMinutes = 0
