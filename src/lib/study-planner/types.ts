@@ -1,5 +1,26 @@
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
 
+/** Per-day study window override. Times are `HH:mm` 24h. */
+export interface DayAvailability {
+  /** Earliest study start that day. null/omit = use defaultDayStart. */
+  availableFrom?: string | null
+  /** Latest study end that day. null/omit = use defaultDayEnd. */
+  availableUntil?: string | null
+  /** Explicit rest / no study (overrides window). */
+  rest?: boolean
+}
+
+/** Relative effort at a date. Weight 0 = no study for that subject that day. */
+export interface EffortKeyframe {
+  date: string
+  weight: number
+}
+
+export interface SubjectEffortCurve {
+  subjectId: string
+  keyframes: EffortKeyframe[]
+}
+
 export interface PlanSettings {
   dailyHours: number
   sessionMinutes: number
@@ -7,6 +28,10 @@ export interface PlanSettings {
   safetyBufferDays: number
   completeBy: string | null
   startDate: string | null
+  /** Default study window start `HH:mm` (used when a day has no override). */
+  defaultDayStart: string
+  /** Default study window end `HH:mm`. */
+  defaultDayEnd: string
 }
 
 export interface Resource {
@@ -63,6 +88,10 @@ export interface Plan {
   name: string
   settings: PlanSettings
   subjects: Subject[]
+  /** date → clock window / rest override */
+  dayAvailability: Record<string, DayAvailability>
+  /** Editable relative-effort curves (input to the scheduler). */
+  effortCurves: SubjectEffortCurve[]
   generatedSchedule?: GeneratedSchedule | null
   createdAt: string
   updatedAt: string
@@ -98,7 +127,9 @@ export const DEFAULT_SETTINGS: PlanSettings = {
   restWeekdays: [0],
   safetyBufferDays: 2,
   completeBy: null,
-  startDate: null
+  startDate: null,
+  defaultDayStart: '09:00',
+  defaultDayEnd: '23:00'
 }
 
 export function createId(prefix = 'id'): string {

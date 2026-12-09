@@ -1,3 +1,4 @@
+import { dayWindow } from './effort'
 import type { GeneratedSchedule, Plan } from './types'
 
 /** Thin export layer — school-app connectors can plug in here later. */
@@ -61,7 +62,8 @@ export function toIcs(plan: Plan, schedule: GeneratedSchedule, dayStartHour = 9)
   ]
 
   for (const day of schedule.days) {
-    let cursor = dayStartHour * 60
+    const window = dayWindow(day.date, plan.settings, plan.dayAvailability)
+    let cursor = window?.fromMins ?? dayStartHour * 60
     for (const session of day.sessions) {
       const start = toIcsDate(day.date, cursor)
       const end = toIcsDate(day.date, cursor + session.minutes)

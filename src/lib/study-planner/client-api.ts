@@ -6,6 +6,7 @@ import {
 } from "@/lib/local-storage";
 import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
 import { generateSchedule } from "@/lib/study-planner/scheduler";
+import { migratePlanFields } from "@/lib/study-planner/effort";
 import {
   DEFAULT_SETTINGS,
   createId,
@@ -43,14 +44,16 @@ export type StudyPlannerApi = {
 };
 
 function normalizePlan(plan: Plan): Plan {
-  return {
+  return migratePlanFields({
     ...plan,
+    dayAvailability: plan.dayAvailability ?? {},
+    effortCurves: plan.effortCurves ?? [],
     subjects: plan.subjects.map((s) => ({
       ...s,
       resources: s.resources ?? [],
       miscResources: s.miscResources ?? [],
     })),
-  };
+  });
 }
 
 function toSummary(plan: Plan): PlanSummary {
@@ -126,6 +129,8 @@ export const studyPlannerApi: StudyPlannerApi = {
       name: name.trim() || "Untitled plan",
       settings: { ...DEFAULT_SETTINGS },
       subjects: [],
+      dayAvailability: {},
+      effortCurves: [],
       generatedSchedule: null,
       createdAt: now,
       updatedAt: now,

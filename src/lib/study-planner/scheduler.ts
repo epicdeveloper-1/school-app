@@ -1,3 +1,9 @@
+import {
+  dayCapacityMinutes,
+  effectiveDeadline as subjectEffectiveDeadline,
+  hasEffortCurves,
+  subjectWeightOnDay
+} from './effort'
 import type {
   GeneratedSchedule,
   Plan,
@@ -32,7 +38,7 @@ function daysBetween(a: Date, b: Date): number {
   return Math.round(ms / 86400000)
 }
 
-function isRestDay(d: Date, rest: Weekday[]): boolean {
+function isRestWeekday(d: Date, rest: Weekday[]): boolean {
   return rest.includes(d.getDay() as Weekday)
 }
 
@@ -54,14 +60,7 @@ interface WorkItem {
 }
 
 function effectiveDeadline(subject: Subject, settings: PlanSettings): string {
-  const exam = parseDate(subject.examDate)
-  const buffered = addDays(exam, -Math.max(0, settings.safetyBufferDays))
-  let deadline = buffered
-  if (settings.completeBy) {
-    const completeBy = parseDate(settings.completeBy)
-    if (completeBy < deadline) deadline = completeBy
-  }
-  return formatDate(deadline)
+  return subjectEffectiveDeadline(subject, settings)
 }
 
 function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>): WorkItem[] {
@@ -111,8 +110,8 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
   return items
 }
 
-function studyDays(settings: PlanSettings, items: WorkItem[]): string[] {
-  const today = settings.startDate ? parseDate(settings.startDate) : new Date()
+function studyDays(plan: Plan, items: WorkItem[]): string[] {
+  const today = plan.settings.startDate ? parseDate(plan.settings.startDate) : new Date()
   const start = parseDate(formatDate(today))
 
   let end = start
@@ -126,8 +125,16 @@ function studyDays(settings: PlanSettings, items: WorkItem[]): string[] {
 
   const days: string[] = []
   for (let cur = start; cur <= end; cur = addDays(cur, 1)) {
-    if (!isRestDay(cur, settings.restWeekdays)) {
-      days.push(formatDate(cur))
+    const date = formatDate(cur)
+    const restWd = isRestWeekday(cur, plan.settings.restWeekdays)
+    const capacity = dayCapacityMinutes(
+      date,
+      plan.settings,
+      plan.dayAvailability,
+      restWd
+    )
+    if (capacity > 0) {
+      days.push(date)
     }
   }
   return days
@@ -140,16 +147,37 @@ function urgencyScore(item: WorkItem, day: string): number {
   return (item.remainingMinutes / remainingDays) * priorityBoost
 }
 
-function pickNextItem(items: WorkItem[], day: string, lastSubjectId: string | null): WorkItem | null {
-  const eligible = items.filter(
-    (i) => i.remainingMinutes > 0 && parseDate(i.effectiveDeadline) >= parseDate(day)
-  )
+function pickNextItem(
+  items: WorkItem[],
+  day: string,
+  lastSubjectId: string | null,
+  weightBySubject: Map<string, number> | null
+): WorkItem | null {
+  const eligible = items.filter((i) => {
+    if (i.remainingMinutes <= 0) return false
+    if (parseDate(i.effectiveDeadline) < parseDate(day)) return false
+    if (weightBySubject) {
+      const w = weightBySubject.get(i.subjectId) ?? 0
+      if (w <= 0) return false
+    }
+    return true
+  })
   if (eligible.length === 0) return null
 
   eligible.sort((a, b) => {
-    const ua = urgencyScore(a, day)
-    const ub = urgencyScore(b, day)
-    if (Math.abs(ub - ua) > 0.5) return ub - ua
+    if (weightBySubject) {
+      const wa = weightBySubject.get(a.subjectId) ?? 0
+      const ub = urgencyScore(b, day)
+      const ua = urgencyScore(a, day)
+      const wb = weightBySubject.get(b.subjectId) ?? 0
+      const sa = ua * wa
+      const sb = ub * wb
+      if (Math.abs(sb - sa) > 0.5) return sb - sa
+    } else {
+      const ua = urgencyScore(a, day)
+      const ub = urgencyScore(b, day)
+      if (Math.abs(ub - ua) > 0.5) return ub - ua
+    }
     if (a.subjectId !== b.subjectId) {
       if (lastSubjectId && a.subjectId === lastSubjectId) return 1
       if (lastSubjectId && b.subjectId === lastSubjectId) return -1
@@ -160,23 +188,57 @@ function pickNextItem(items: WorkItem[], day: string, lastSubjectId: string | nu
   return eligible[0]
 }
 
+function subjectCapForDay(
+  budget: number,
+  subjectId: string,
+  weightBySubject: Map<string, number> | null
+): number {
+  if (!weightBySubject) {
+    return Math.round(budget * 0.65)
+  }
+  const weight = weightBySubject.get(subjectId) ?? 0
+  let total = 0
+  for (const w of weightBySubject.values()) total += w
+  if (total <= 0 || weight <= 0) return 0
+  // Soft proportional cap; leave a little headroom so packing still works.
+  return Math.max(15, Math.round(budget * (weight / total) * 1.15))
+}
+
 function allocateDay(
   day: string,
   items: WorkItem[],
-  settings: PlanSettings,
-  reviewPool: WorkItem[]
+  plan: Plan,
+  reviewPool: WorkItem[],
+  useCurves: boolean
 ): ScheduleSession[] {
-  const budget = Math.round(settings.dailyHours * 60)
-  const block = Math.max(15, settings.sessionMinutes)
+  const restWd = isRestWeekday(parseDate(day), plan.settings.restWeekdays)
+  const budget = dayCapacityMinutes(
+    day,
+    plan.settings,
+    plan.dayAvailability,
+    restWd
+  )
+  if (budget <= 0) return []
+
+  const weightBySubject: Map<string, number> | null = useCurves
+    ? new Map(
+        plan.subjects.map((s) => [
+          s.id,
+          subjectWeightOnDay(plan.effortCurves ?? [], s.id, day)
+        ])
+      )
+    : null
+
+  const block = Math.max(15, plan.settings.sessionMinutes)
   const sessions: ScheduleSession[] = []
   let used = 0
   let lastSubjectId: string | null = null
-  let subjectMinutes: Record<string, number> = {}
+  const subjectMinutes: Record<string, number> = {}
 
   const nearExamReview =
     items.some((i) => {
       const daysLeft = daysBetween(parseDate(day), parseDate(i.examDate))
-      return daysLeft >= 0 && daysLeft <= settings.safetyBufferDays + 3
+      return daysLeft >= 0 && daysLeft <= plan.settings.safetyBufferDays + 3
     }) && reviewPool.length > 0
 
   const reviewBudget = nearExamReview ? Math.min(Math.round(budget * 0.25), block * 2) : 0
@@ -188,6 +250,11 @@ function allocateDay(
 
     if (reviewBudget > 0 && reviewUsed < reviewBudget && reviewPool.length > 0) {
       const reviewItem = reviewPool[reviewUsed % reviewPool.length]
+      // Skip review for subjects with zero weight when curves are active.
+      if (weightBySubject && (weightBySubject.get(reviewItem.subjectId) ?? 0) <= 0) {
+        reviewUsed = reviewBudget
+        continue
+      }
       const mins = Math.min(block, reviewBudget - reviewUsed, remaining)
       sessions.push({
         subjectId: reviewItem.subjectId,
@@ -204,16 +271,17 @@ function allocateDay(
       continue
     }
 
-    const item = pickNextItem(items, day, lastSubjectId)
+    const item = pickNextItem(items, day, lastSubjectId, weightBySubject)
     if (!item) break
 
-    const subjectCap = Math.round(budget * 0.65)
+    const subjectCap = subjectCapForDay(budget, item.subjectId, weightBySubject)
     const already = subjectMinutes[item.subjectId] ?? 0
     if (already >= subjectCap) {
       const alt = pickNextItem(
         items.filter((i) => i.subjectId !== item.subjectId),
         day,
-        lastSubjectId
+        lastSubjectId,
+        weightBySubject
       )
       if (!alt) {
         // allow overflow if nothing else
@@ -274,18 +342,20 @@ export function generateSchedule(
 ): GeneratedSchedule {
   const planCopy: Plan = {
     ...plan,
+    dayAvailability: plan.dayAvailability ?? {},
+    effortCurves: plan.effortCurves ?? [],
     subjects: plan.subjects.map((s) => ({
       ...s,
       resources: s.resources.map((r) => ({
         ...r,
-        priority:
-          options?.priorityTweaks?.[r.id] ?? r.priority
+        priority: options?.priorityTweaks?.[r.id] ?? r.priority
       }))
     }))
   }
 
+  const useCurves = hasEffortCurves(planCopy.effortCurves)
   const items = buildWorkItems(planCopy, options?.resourceOrders)
-  const days = studyDays(planCopy.settings, items)
+  const days = studyDays(planCopy, items)
   const reviewPool: WorkItem[] = []
   const scheduleDays: ScheduleDay[] = []
 
@@ -301,13 +371,12 @@ export function generateSchedule(
       if (!hasNearExam) continue
     }
 
-    const sessions = allocateDay(day, items, planCopy.settings, reviewPool)
+    const sessions = allocateDay(day, items, planCopy, reviewPool, useCurves)
     if (sessions.length > 0) {
       scheduleDays.push({ date: day, sessions })
     }
   }
 
-  // overflow warning days: append overflow notes as zero-budget isn't enough —
   // leftover minutes get packed onto last available day before each deadline
   const leftover = items.filter((i) => i.remainingMinutes > 0)
   for (const item of leftover) {

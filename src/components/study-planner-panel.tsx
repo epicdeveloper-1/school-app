@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EffortBalancer } from "@/components/effort-balancer";
 import { HelperText } from "@/components/helper-text";
 import { useTags } from "@/components/tags-provider";
 import { boxTagMeta } from "@/lib/box-tags";
 import { studyPlannerApi } from "@/lib/study-planner/client-api";
+import { syncEffortCurves } from "@/lib/study-planner/effort";
 import {
   applyResourcePriority,
   restorePriorities,
@@ -14,21 +16,25 @@ import {
 import {
   createId,
   type AppSettings,
+  type DayAvailability,
   type MiscResource,
   type Plan,
   type PlanSettings,
   type PlanSummary,
   type Resource,
   type Subject,
+  type SubjectEffortCurve,
   type Weekday,
 } from "@/lib/study-planner/types";
 import {
+  formatClockTime,
   formatDuration,
+  normalizeClockTime,
   parseBoardDuration,
 } from "@/lib/task-time";
 
 type View = "home" | "editor";
-type EditorTab = "subjects" | "schedule" | "plan-settings";
+type EditorTab = "subjects" | "schedule" | "plan-settings" | "balancer";
 
 const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: 0, label: "Sun" },
@@ -249,10 +255,12 @@ export function StudyPlannerPanel() {
     const draft = subjectDraftRef.current;
     const current = planRef.current;
     if (!draft || !current) return;
-    persist({
-      ...current,
-      subjects: current.subjects.map((s) => (s.id === draft.id ? draft : s)),
-    });
+    persist(
+      withSyncedCurves({
+        ...current,
+        subjects: current.subjects.map((s) => (s.id === draft.id ? draft : s)),
+      }),
+    );
     priorityUndoRef.current = null;
     setSubjectDraftState(null);
   }
@@ -349,6 +357,33 @@ export function StudyPlannerPanel() {
     });
   }
 
+  function updateBalancer(patch: {
+    effortCurves?: SubjectEffortCurve[];
+    dayAvailability?: Record<string, DayAvailability>;
+  }) {
+    const current = planRef.current;
+    if (!current) return;
+    persist({
+      ...current,
+      ...(patch.effortCurves ? { effortCurves: patch.effortCurves } : {}),
+      ...(patch.dayAvailability
+        ? { dayAvailability: patch.dayAvailability }
+        : {}),
+    });
+  }
+
+  function withSyncedCurves(next: Plan): Plan {
+    return {
+      ...next,
+      dayAvailability: next.dayAvailability ?? {},
+      effortCurves: syncEffortCurves({
+        ...next,
+        dayAvailability: next.dayAvailability ?? {},
+        effortCurves: next.effortCurves ?? [],
+      }),
+    };
+  }
+
   function addSubject() {
     const current = planRef.current;
     if (!current) return;
@@ -359,7 +394,10 @@ export function StudyPlannerPanel() {
       resources: [],
       miscResources: [],
     };
-    const next = { ...current, subjects: [...current.subjects, subject] };
+    const next = withSyncedCurves({
+      ...current,
+      subjects: [...current.subjects, subject],
+    });
     setSelectedSubjectId(subject.id);
     persist(next);
     beginEditSubject(subject);
@@ -387,7 +425,7 @@ export function StudyPlannerPanel() {
     if (subjectDraftRef.current?.id === subjectId) cancelEditSubject();
     const subjects = current.subjects.filter((s) => s.id !== subjectId);
     setSelectedSubjectId(subjects[0]?.id ?? null);
-    persist({ ...current, subjects });
+    persist(withSyncedCurves({ ...current, subjects }));
   }
 
   function addResource(subjectId: string) {
@@ -942,6 +980,7 @@ export function StudyPlannerPanel() {
               [
                 ["subjects", "Subjects"],
                 ["plan-settings", "Plan settings"],
+                ["balancer", "Balancer"],
                 ["schedule", "Schedule"],
               ] as const
             ).map(([id, label]) => (
@@ -1545,6 +1584,50 @@ export function StudyPlannerPanel() {
                     onChange={(v) => updateSettings({ startDate: v || null })}
                   />
                 </div>
+                <div>
+                  <label className={labelClass}>Default day start</label>
+                  <input
+                    className={fieldClass}
+                    defaultValue={formatClockTime(
+                      plan.settings.defaultDayStart ?? "09:00",
+                    )}
+                    key={`start-${plan.settings.defaultDayStart}`}
+                    placeholder="9:00 AM"
+                    aria-label="Default day start"
+                    onBlur={(e) => {
+                      const normalized = normalizeClockTime(e.target.value);
+                      if (normalized) {
+                        updateSettings({ defaultDayStart: normalized });
+                      } else {
+                        e.target.value = formatClockTime(
+                          plan.settings.defaultDayStart ?? "09:00",
+                        );
+                      }
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Default day end</label>
+                  <input
+                    className={fieldClass}
+                    defaultValue={formatClockTime(
+                      plan.settings.defaultDayEnd ?? "23:00",
+                    )}
+                    key={`end-${plan.settings.defaultDayEnd}`}
+                    placeholder="11:00 PM"
+                    aria-label="Default day end"
+                    onBlur={(e) => {
+                      const normalized = normalizeClockTime(e.target.value);
+                      if (normalized) {
+                        updateSettings({ defaultDayEnd: normalized });
+                      } else {
+                        e.target.value = formatClockTime(
+                          plan.settings.defaultDayEnd ?? "23:00",
+                        );
+                      }
+                    }}
+                  />
+                </div>
               </div>
               <div className="mt-4">
                 <label className={labelClass}>Rest days</label>
@@ -1576,6 +1659,16 @@ export function StudyPlannerPanel() {
                   })}
                 </div>
               </div>
+            </section>
+          )}
+
+          {tab === "balancer" && (
+            <section className={panelClass}>
+              <EffortBalancer
+                plan={plan}
+                subjectColors={subjectColorById}
+                onChange={updateBalancer}
+              />
             </section>
           )}
 

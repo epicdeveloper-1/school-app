@@ -1,0 +1,264 @@
+import { parseClockTime } from '@/lib/task-time'
+import type {
+  DayAvailability,
+  EffortKeyframe,
+  Plan,
+  PlanSettings,
+  Subject,
+  SubjectEffortCurve
+} from './types'
+
+function parseDate(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+function toIso(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function addDays(d: Date, n: number): Date {
+  const next = new Date(d)
+  next.setDate(next.getDate() + n)
+  return next
+}
+
+function daysBetween(a: Date, b: Date): number {
+  const ms = parseDate(toIso(b)).getTime() - parseDate(toIso(a)).getTime()
+  return Math.round(ms / 86400000)
+}
+
+function clampWeight(n: number): number {
+  if (!Number.isFinite(n) || n < 0) return 0
+  return n
+}
+
+/** Effective study deadline (exam − safety buffer, optionally capped by completeBy). */
+export function effectiveDeadline(subject: Subject, settings: PlanSettings): string {
+  const exam = parseDate(subject.examDate)
+  const buffered = addDays(exam, -Math.max(0, settings.safetyBufferDays))
+  let deadline = buffered
+  if (settings.completeBy) {
+    const completeBy = parseDate(settings.completeBy)
+    if (completeBy < deadline) deadline = completeBy
+  }
+  return toIso(deadline)
+}
+
+/** Plan horizon start date (startDate or today). */
+export function planStartDate(settings: PlanSettings, today = new Date()): string {
+  if (settings.startDate) return settings.startDate
+  return toIso(today)
+}
+
+/** Latest effective deadline across subjects (or start+14 if none). */
+export function planEndDate(plan: Plan, today = new Date()): string {
+  const start = parseDate(planStartDate(plan.settings, today))
+  let end = start
+  for (const subject of plan.subjects) {
+    const d = parseDate(effectiveDeadline(subject, plan.settings))
+    if (d > end) end = d
+  }
+  if (plan.subjects.length === 0) {
+    end = addDays(start, 14)
+  }
+  return toIso(end)
+}
+
+/** All calendar dates from plan start through end (inclusive), including rest weekdays. */
+export function planDateRange(plan: Plan, today = new Date()): string[] {
+  const start = parseDate(planStartDate(plan.settings, today))
+  const end = parseDate(planEndDate(plan, today))
+  const days: string[] = []
+  for (let cur = start; cur <= end; cur = addDays(cur, 1)) {
+    days.push(toIso(cur))
+  }
+  return days
+}
+
+export function hasEffortCurves(curves: SubjectEffortCurve[] | undefined | null): boolean {
+  if (!curves?.length) return false
+  return curves.some((c) => c.keyframes.some((k) => Number.isFinite(k.weight)))
+}
+
+/**
+ * Linear interpolate weight for a subject on a given day.
+ * Before first keyframe → first weight; after last → last weight.
+ * Empty keyframes → 0.
+ */
+export function weightOnDay(curve: SubjectEffortCurve | undefined, day: string): number {
+  if (!curve?.keyframes.length) return 0
+  const sorted = [...curve.keyframes].sort((a, b) => a.date.localeCompare(b.date))
+  if (day <= sorted[0].date) return clampWeight(sorted[0].weight)
+  if (day >= sorted[sorted.length - 1].date) {
+    return clampWeight(sorted[sorted.length - 1].weight)
+  }
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i]
+    const b = sorted[i + 1]
+    if (day >= a.date && day <= b.date) {
+      if (a.date === b.date) return clampWeight(b.weight)
+      const span = daysBetween(parseDate(a.date), parseDate(b.date))
+      if (span <= 0) return clampWeight(b.weight)
+      const t = daysBetween(parseDate(a.date), parseDate(day)) / span
+      return clampWeight(a.weight + (b.weight - a.weight) * t)
+    }
+  }
+  return clampWeight(sorted[sorted.length - 1].weight)
+}
+
+export function subjectWeightOnDay(
+  curves: SubjectEffortCurve[],
+  subjectId: string,
+  day: string
+): number {
+  const curve = curves.find((c) => c.subjectId === subjectId)
+  return weightOnDay(curve, day)
+}
+
+/** Resolve clock window for a day (defaults + override). Returns null if rest / invalid. */
+export function dayWindow(
+  date: string,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined
+): { fromMins: number; untilMins: number } | null {
+  const override = availability?.[date]
+  if (override?.rest) return null
+
+  const fromRaw = override?.availableFrom ?? settings.defaultDayStart ?? '09:00'
+  const untilRaw = override?.availableUntil ?? settings.defaultDayEnd ?? '23:00'
+  const fromMins = parseClockTime(fromRaw)
+  const untilMins = parseClockTime(untilRaw)
+  if (fromMins === null || untilMins === null) return null
+  if (untilMins <= fromMins) return null
+  return { fromMins, untilMins }
+}
+
+/**
+ * Minutes available that day = min(dailyHours×60, window length).
+ * Rest weekdays / rest overrides / empty windows → 0.
+ * Setting a clock window on a weekly rest day unlocks that date.
+ */
+export function dayCapacityMinutes(
+  date: string,
+  settings: PlanSettings,
+  availability: Record<string, DayAvailability> | undefined,
+  isRestWeekday: boolean
+): number {
+  const override = availability?.[date]
+  if (override?.rest) return 0
+  const unlockedRest =
+    isRestWeekday &&
+    Boolean(override?.availableFrom || override?.availableUntil)
+  if (isRestWeekday && !unlockedRest) return 0
+  const window = dayWindow(date, settings, availability)
+  if (!window) return 0
+  const windowMins = window.untilMins - window.fromMins
+  const dailyCap = Math.max(0, Math.round(settings.dailyHours * 60))
+  return Math.min(dailyCap, windowMins)
+}
+
+/** Seed flat weight=1 from plan start through each subject's effective deadline. */
+export function seedEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
+  const start = planStartDate(plan.settings, today)
+  return plan.subjects.map((subject) => {
+    const deadline = effectiveDeadline(subject, plan.settings)
+    const end = deadline < start ? start : deadline
+    const keyframes: EffortKeyframe[] = [{ date: start, weight: 1 }]
+    if (end !== start) {
+      keyframes.push({ date: end, weight: 1 })
+    }
+    // Drop to 0 the day after deadline so post-exam days don't keep weight.
+    const after = toIso(addDays(parseDate(end), 1))
+    keyframes.push({ date: after, weight: 0 })
+    return { subjectId: subject.id, keyframes }
+  })
+}
+
+/**
+ * Keep existing curves for known subjects; seed any missing subjects.
+ * Drop curves for removed subjects.
+ */
+export function syncEffortCurves(plan: Plan, today = new Date()): SubjectEffortCurve[] {
+  const existing = new Map(
+    (plan.effortCurves ?? []).map((c) => [c.subjectId, c] as const)
+  )
+  const seeded = seedEffortCurves(plan, today)
+  return seeded.map((seed) => {
+    const prev = existing.get(seed.subjectId)
+    if (prev?.keyframes?.length) {
+      return {
+        subjectId: seed.subjectId,
+        keyframes: prev.keyframes
+          .map((k) => ({ date: k.date, weight: clampWeight(k.weight) }))
+          .sort((a, b) => a.date.localeCompare(b.date))
+      }
+    }
+    return seed
+  })
+}
+
+/** Upsert a keyframe on a subject curve. */
+export function setKeyframe(
+  curves: SubjectEffortCurve[],
+  subjectId: string,
+  date: string,
+  weight: number
+): SubjectEffortCurve[] {
+  const w = clampWeight(weight)
+  let found = false
+  const next = curves.map((c) => {
+    if (c.subjectId !== subjectId) return c
+    found = true
+    const keyframes = [...c.keyframes]
+    const idx = keyframes.findIndex((k) => k.date === date)
+    if (idx >= 0) keyframes[idx] = { date, weight: w }
+    else keyframes.push({ date, weight: w })
+    keyframes.sort((a, b) => a.date.localeCompare(b.date))
+    return { ...c, keyframes }
+  })
+  if (!found) {
+    next.push({ subjectId, keyframes: [{ date, weight: w }] })
+  }
+  return next
+}
+
+export function removeKeyframe(
+  curves: SubjectEffortCurve[],
+  subjectId: string,
+  date: string
+): SubjectEffortCurve[] {
+  return curves.map((c) => {
+    if (c.subjectId !== subjectId) return c
+    return {
+      ...c,
+      keyframes: c.keyframes.filter((k) => k.date !== date)
+    }
+  })
+}
+
+/** Normalize plan fields for older saved blobs. */
+export function migratePlanFields(plan: Plan): Plan {
+  const settings: PlanSettings = {
+    ...plan.settings,
+    defaultDayStart: plan.settings.defaultDayStart ?? '09:00',
+    defaultDayEnd: plan.settings.defaultDayEnd ?? '23:00'
+  }
+  const dayAvailability = plan.dayAvailability ?? {}
+  let effortCurves = plan.effortCurves ?? []
+  const withSettings: Plan = {
+    ...plan,
+    settings,
+    dayAvailability,
+    effortCurves
+  }
+  effortCurves = syncEffortCurves(withSettings)
+  return {
+    ...withSettings,
+    effortCurves
+  }
+}
