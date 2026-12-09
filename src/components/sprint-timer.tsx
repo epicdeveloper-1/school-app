@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Timer, X } from "lucide-react";
+import { Maximize2, Minimize2, Timer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -266,6 +266,7 @@ export function SprintTimerPanel({
   const [pauseStarted, setPauseStarted] = useState<number | null>(null);
   const [results, setResults] = useState<SprintSplitResult[]>([]);
   const [index, setIndex] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const running = pauseStarted == null;
@@ -286,7 +287,7 @@ export function SprintTimerPanel({
 
   useEffect(() => {
     rootRef.current?.focus();
-  }, []);
+  }, [fullscreen]);
 
   function pauseToggle() {
     if (pauseStarted != null) {
@@ -348,12 +349,115 @@ export function SprintTimerPanel({
         ? "text-red-400"
         : "text-white";
 
+  const splitList = (
+    <ul
+      className={`overflow-y-auto py-1 font-sans ${
+        fullscreen
+          ? "min-h-0 flex-1 text-base sm:text-lg"
+          : "max-h-64 text-sm"
+      }`}
+    >
+      {splits.map((split, i) => {
+        const result = results.find((r) => r.splitId === split.id);
+        const isActive = i === index && !done;
+        const cum = cumulatives[i];
+        return (
+          <li
+            key={split.id}
+            className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 ${
+              fullscreen ? "px-4 py-2.5 sm:px-6" : "px-3 py-1.5"
+            } ${isActive ? "bg-[#2a5a9a]" : i < index ? "opacity-70" : ""}`}
+          >
+            <span className="min-w-0 truncate">{split.label}</span>
+            <span
+              className={`text-right tabular-nums ${
+                fullscreen ? "w-16 text-sm" : "w-14 text-xs"
+              } ${
+                result?.deltaMs == null
+                  ? "text-white/30"
+                  : result.deltaMs < 0
+                    ? "text-emerald-400"
+                    : result.deltaMs > 0
+                      ? "text-red-400"
+                      : "text-white/60"
+              }`}
+            >
+              {result?.deltaMs != null
+                ? formatSprintDelta(result.deltaMs)
+                : ""}
+            </span>
+            <span
+              className={`text-right tabular-nums text-white/70 ${
+                fullscreen ? "w-16 text-sm" : "w-14 text-xs"
+              }`}
+            >
+              {result
+                ? formatSprintClock(result.atMs).replace(/\.\d+$/, "")
+                : cum != null
+                  ? formatSprintClock(cum).replace(/\.\d+$/, "")
+                  : split.estimateMinutes
+                    ? formatDuration(split.estimateMinutes)
+                    : "—"}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  const controls = (
+    <div
+      className={`flex flex-wrap gap-1.5 border-t border-white/10 ${
+        fullscreen ? "px-4 py-3 sm:px-6 sm:gap-2" : "px-3 py-2"
+      }`}
+    >
+      <Button
+        type="button"
+        size={fullscreen ? "default" : "sm"}
+        className="flex-1 bg-seafoam text-white hover:bg-seafoam/90"
+        disabled={done || pauseStarted != null}
+        onClick={splitNow}
+      >
+        Split
+      </Button>
+      <Button
+        type="button"
+        size={fullscreen ? "default" : "sm"}
+        variant="secondary"
+        className="bg-white/10 text-white hover:bg-white/20"
+        onClick={pauseToggle}
+      >
+        {pauseStarted != null ? "Resume" : "Pause"}
+      </Button>
+      <Button
+        type="button"
+        size={fullscreen ? "default" : "sm"}
+        variant="secondary"
+        className="bg-white/10 text-white hover:bg-white/20"
+        disabled={results.length === 0}
+        onClick={undoSplit}
+      >
+        Undo
+      </Button>
+      <Button
+        type="button"
+        size={fullscreen ? "default" : "sm"}
+        variant="secondary"
+        className="bg-white/10 text-white hover:bg-white/20"
+        onClick={reset}
+      >
+        Reset
+      </Button>
+    </div>
+  );
+
   const panel = (
     <div
       ref={rootRef}
       tabIndex={-1}
       role="dialog"
       aria-label="Sprint timer"
+      aria-modal={fullscreen || undefined}
       onKeyDown={(event) => {
         if (event.defaultPrevented) return;
         const target = event.target;
@@ -370,135 +474,131 @@ export function SprintTimerPanel({
           splitNow();
         } else if (event.key === "Escape") {
           event.preventDefault();
-          onClose();
+          if (fullscreen) {
+            setFullscreen(false);
+          } else {
+            onClose();
+          }
+        } else if (event.key === "f" || event.key === "F") {
+          event.preventDefault();
+          setFullscreen((v) => !v);
         } else if (event.key === "p" || event.key === "P") {
           event.preventDefault();
           pauseToggle();
         }
       }}
-      className="fixed right-4 bottom-4 z-[95] flex w-[min(100vw-2rem,22rem)] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#141414] text-white shadow-2xl outline-none"
+      className={
+        fullscreen
+          ? "fixed inset-0 z-[95] flex flex-col overflow-hidden bg-[#141414] text-white outline-none"
+          : "fixed right-4 bottom-4 z-[95] flex w-[min(100vw-2rem,22rem)] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#141414] text-white shadow-2xl outline-none"
+      }
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+      <div
+        className={`flex items-center justify-between gap-2 border-b border-white/10 ${
+          fullscreen ? "px-4 py-3 sm:px-6" : "px-3 py-2"
+        }`}
+      >
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-white/90">{title}</p>
+          <p
+            className={`truncate font-medium text-white/90 ${
+              fullscreen ? "text-base sm:text-lg" : "text-sm"
+            }`}
+          >
+            {title}
+          </p>
           <p className="text-[11px] text-white/45">
             {done
               ? "Finished"
-              : `${index + 1} / ${splits.length} · Space to split`}
+              : `${index + 1} / ${splits.length} · Space to split${
+                  fullscreen ? " · Esc to exit full screen" : ""
+                }`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close sprint"
-          className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
-        >
-          <X className="size-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setFullscreen((v) => !v)}
+            aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+            title={fullscreen ? "Exit full screen (F)" : "Full screen (F)"}
+            className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
+          >
+            {fullscreen ? (
+              <Minimize2 className="size-4" />
+            ) : (
+              <Maximize2 className="size-4" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sprint"
+            className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
       </div>
 
-      <ul className="max-h-64 overflow-y-auto py-1 font-sans text-sm">
-        {splits.map((split, i) => {
-          const result = results.find((r) => r.splitId === split.id);
-          const isActive = i === index && !done;
-          const cum = cumulatives[i];
-          return (
-            <li
-              key={split.id}
-              className={`grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 px-3 py-1.5 ${
-                isActive ? "bg-[#2a5a9a]" : i < index ? "opacity-70" : ""
-              }`}
+      {fullscreen ? (
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <div className="flex min-h-0 flex-1 flex-col justify-center px-4 py-8 text-center sm:px-8">
+            {current ? (
+              <p className="mb-4 text-sm text-white/50 sm:text-base">
+                Now · {current.label}
+              </p>
+            ) : (
+              <p className="mb-4 text-sm text-white/50 sm:text-base">Finished</p>
+            )}
+            <div
+              className={`font-mono font-semibold tracking-tight tabular-nums ${timerClass} text-6xl sm:text-7xl md:text-8xl`}
             >
-              <span className="min-w-0 truncate">{split.label}</span>
-              <span
-                className={`w-14 text-right text-xs tabular-nums ${
-                  result?.deltaMs == null
-                    ? "text-white/30"
-                    : result.deltaMs < 0
-                      ? "text-emerald-400"
-                      : result.deltaMs > 0
-                        ? "text-red-400"
-                        : "text-white/60"
+              {formatSprintClock(elapsed)}
+            </div>
+            {overallDelta != null && (done || index > 0) ? (
+              <p
+                className={`mt-3 text-sm tabular-nums sm:text-base ${
+                  overallDelta < 0
+                    ? "text-emerald-400"
+                    : overallDelta > 0
+                      ? "text-red-400"
+                      : "text-white/50"
                 }`}
               >
-                {result?.deltaMs != null
-                  ? formatSprintDelta(result.deltaMs)
-                  : ""}
-              </span>
-              <span className="w-14 text-right text-xs tabular-nums text-white/70">
-                {result
-                  ? formatSprintClock(result.atMs).replace(/\.\d+$/, "")
-                  : cum != null
-                    ? formatSprintClock(cum).replace(/\.\d+$/, "")
-                    : split.estimateMinutes
-                      ? formatDuration(split.estimateMinutes)
-                      : "—"}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-
-      <div className="border-t border-white/10 px-3 py-3 text-center">
-        <div
-          className={`font-mono text-4xl font-semibold tracking-tight tabular-nums ${timerClass}`}
-        >
-          {formatSprintClock(elapsed)}
+                {formatSprintDelta(overallDelta)} vs estimates
+              </p>
+            ) : null}
+          </div>
+          <div className="flex max-h-[40vh] min-h-0 w-full flex-col border-t border-white/10 lg:max-h-none lg:w-[min(100%,24rem)] lg:border-t-0 lg:border-l">
+            {splitList}
+          </div>
         </div>
-        {overallDelta != null && (done || index > 0) ? (
-          <p
-            className={`mt-1 text-xs tabular-nums ${
-              overallDelta < 0
-                ? "text-emerald-400"
-                : overallDelta > 0
-                  ? "text-red-400"
-                  : "text-white/50"
-            }`}
-          >
-            {formatSprintDelta(overallDelta)} vs estimates
-          </p>
-        ) : null}
-      </div>
+      ) : (
+        <>
+          {splitList}
+          <div className="border-t border-white/10 px-3 py-3 text-center">
+            <div
+              className={`font-mono text-4xl font-semibold tracking-tight tabular-nums ${timerClass}`}
+            >
+              {formatSprintClock(elapsed)}
+            </div>
+            {overallDelta != null && (done || index > 0) ? (
+              <p
+                className={`mt-1 text-xs tabular-nums ${
+                  overallDelta < 0
+                    ? "text-emerald-400"
+                    : overallDelta > 0
+                      ? "text-red-400"
+                      : "text-white/50"
+                }`}
+              >
+                {formatSprintDelta(overallDelta)} vs estimates
+              </p>
+            ) : null}
+          </div>
+        </>
+      )}
 
-      <div className="flex flex-wrap gap-1.5 border-t border-white/10 px-3 py-2">
-        <Button
-          type="button"
-          size="sm"
-          className="flex-1 bg-seafoam text-white hover:bg-seafoam/90"
-          disabled={done || pauseStarted != null}
-          onClick={splitNow}
-        >
-          Split
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="bg-white/10 text-white hover:bg-white/20"
-          onClick={pauseToggle}
-        >
-          {pauseStarted != null ? "Resume" : "Pause"}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="bg-white/10 text-white hover:bg-white/20"
-          disabled={results.length === 0}
-          onClick={undoSplit}
-        >
-          Undo
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="bg-white/10 text-white hover:bg-white/20"
-          onClick={reset}
-        >
-          Reset
-        </Button>
-      </div>
+      {controls}
     </div>
   );
 
