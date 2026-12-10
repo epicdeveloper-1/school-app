@@ -12,8 +12,10 @@ export type TagChipUndoState = TagChipUndo & { key: string };
  * Space converts a trailing tag name into a tag chip; Backspace undoes.
  * Returns true when the event was handled.
  */
+type TagChipTextField = HTMLInputElement | HTMLTextAreaElement;
+
 export function handleTagChipKey(
-  e: KeyboardEvent<HTMLInputElement>,
+  e: KeyboardEvent<TagChipTextField>,
   opts: {
     key: string;
     value: string;

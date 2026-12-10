@@ -15,6 +15,7 @@ import {
   type RemindersStore,
 } from "./reminders";
 import { reloadBoardCompletedDisplayFromDisk } from "./board-completed-display";
+import { reloadRemindersGroupByTagFromDisk } from "./reminders-display";
 import { reloadCalendarWeekStartFromDisk } from "./calendar-week-start";
 import { reloadCs234ChecklistFromDisk } from "./cs234-checklist";
 import { reloadHideHelperDescriptionsFromDisk } from "./hide-helper-descriptions";
@@ -43,6 +44,7 @@ export async function reloadAllAppDataStores(): Promise<void> {
   await reloadRemindersStoreFromDisk();
   await reloadCalendarWeekStartFromDisk();
   await reloadBoardCompletedDisplayFromDisk();
+  await reloadRemindersGroupByTagFromDisk();
   await reloadHideHelperDescriptionsFromDisk();
   await reloadCs234ChecklistFromDisk();
   await reloadStudyPlannerStoreFromDisk();

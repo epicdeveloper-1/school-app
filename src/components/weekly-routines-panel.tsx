@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BoxTagPicker, TaskTagPrefixes } from "@/components/box-tag-picker";
@@ -10,6 +10,10 @@ import {
   handleTagChipKey,
   type TagChipUndoState,
 } from "@/lib/tag-chip-key";
+import {
+  endTimePreservingDuration,
+  formatTimeRange,
+} from "@/lib/task-time";
 import { DAYS, DayKey } from "@/lib/week-plan";
 import {
   RecurringTodo,
@@ -28,6 +32,10 @@ type DraftFields = {
   endTime: string;
 };
 
+type EditDraft = DraftFields & {
+  day: DayKey;
+};
+
 function emptyDraftFields(): DraftFields {
   return {
     text: "",
@@ -35,6 +43,29 @@ function emptyDraftFields(): DraftFields {
     startTime: "",
     endTime: "",
   };
+}
+
+function todoToEditDraft(todo: RecurringTodo): EditDraft {
+  return {
+    text: todo.text,
+    tags: [...todo.tags],
+    startTime: todo.startTime ?? "",
+    endTime: todo.endTime ?? "",
+    day: todo.day,
+  };
+}
+
+function applyStartTimeChange(
+  fields: DraftFields,
+  startTime: string,
+): DraftFields {
+  const endTime =
+    endTimePreservingDuration(
+      fields.startTime,
+      fields.endTime,
+      startTime,
+    ) ?? fields.endTime;
+  return { ...fields, startTime, endTime };
 }
 
 /**
@@ -46,9 +77,12 @@ export function WeeklyRoutinesPanel() {
   const [sectionOpen, setSectionOpen] = useState(false);
   const [draftDay, setDraftDay] = useState<DayKey | null>(null);
   const [draft, setDraft] = useState<DraftFields>(emptyDraftFields);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [saving, setSaving] = useState(false);
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
+  const editInputRef = useRef<HTMLInputElement | null>(null);
 
   async function refresh() {
     setTodos(await listRecurringTodos());
@@ -79,7 +113,14 @@ export function WeeklyRoutinesPanel() {
     }
   }, [draftDay]);
 
+  useEffect(() => {
+    if (editingId) {
+      editInputRef.current?.focus();
+    }
+  }, [editingId]);
+
   function startDraft(day: DayKey) {
+    cancelEdit();
     setDraftDay(day);
     setDraft(emptyDraftFields());
     tagChipUndoRef.current = null;
@@ -88,6 +129,19 @@ export function WeeklyRoutinesPanel() {
   function cancelDraft() {
     setDraftDay(null);
     setDraft(emptyDraftFields());
+    tagChipUndoRef.current = null;
+  }
+
+  function startEdit(todo: RecurringTodo) {
+    cancelDraft();
+    setEditingId(todo.id);
+    setEditDraft(todoToEditDraft(todo));
+    tagChipUndoRef.current = null;
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditDraft(null);
     tagChipUndoRef.current = null;
   }
 
@@ -110,18 +164,21 @@ export function WeeklyRoutinesPanel() {
     }
   }
 
-  async function handleUpdate(todo: RecurringTodo, patch: Partial<RecurringTodo>) {
+  async function handleSaveEdit(todo: RecurringTodo) {
+    if (!editDraft) return;
+    const text = editDraft.text.trim();
+    if (!text) return;
     setSaving(true);
     try {
       await saveRecurringTodo({
         id: todo.id,
-        text: patch.text ?? todo.text,
-        day: patch.day ?? todo.day,
-        tags: normalizeTaskTags(patch.tags ?? todo.tags),
-        startTime:
-          patch.startTime !== undefined ? patch.startTime : todo.startTime,
-        endTime: patch.endTime !== undefined ? patch.endTime : todo.endTime,
+        text,
+        day: editDraft.day,
+        tags: normalizeTaskTags(editDraft.tags),
+        startTime: editDraft.startTime || undefined,
+        endTime: editDraft.endTime || undefined,
       });
+      cancelEdit();
       await refresh();
     } finally {
       setSaving(false);
@@ -129,6 +186,7 @@ export function WeeklyRoutinesPanel() {
   }
 
   async function handleDelete(id: string) {
+    if (editingId === id) cancelEdit();
     setSaving(true);
     try {
       await deleteRecurringTodo(id);
@@ -162,145 +220,42 @@ export function WeeklyRoutinesPanel() {
     items: sorted.filter((t) => t.day === day.key),
   }));
 
-  function renderTodoRow(todo: RecurringTodo) {
+  function dayShort(dayKey: DayKey) {
+    return DAYS.find((d) => d.key === dayKey)?.short ?? dayKey;
+  }
+
+  function renderCompactRow(todo: RecurringTodo) {
+    const timeLabel =
+      todo.startTime &&
+      formatTimeRange(todo.startTime, todo.endTime);
+
     return (
       <li
         key={todo.id}
         className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-white/80 px-3 py-2"
       >
-        <select
-          value={todo.day}
-          disabled={saving}
-          onChange={(e) =>
-            void handleUpdate(todo, { day: e.target.value as DayKey })
-          }
-          className="h-8 rounded-lg border border-input bg-white px-2 text-xs"
-          aria-label="Day of week"
-        >
-          {DAYS.map((d) => (
-            <option key={d.key} value={d.key}>
-              {d.short}
-            </option>
-          ))}
-        </select>
-        <span className="shrink-0 text-sm leading-snug">
-          <TaskTagPrefixes
-            tags={todo.tags}
-            separator={false}
-          />
+        <span className="w-9 shrink-0 text-xs font-medium text-muted-foreground">
+          {dayShort(todo.day)}
         </span>
-        <Input
-          value={todo.text}
+        <span className="shrink-0 text-sm leading-snug">
+          <TaskTagPrefixes tags={todo.tags} separator={false} />
+        </span>
+        <span className="min-w-0 flex-1 text-sm text-ink">{todo.text}</span>
+        {timeLabel ? (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            {timeLabel}
+          </span>
+        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Edit ${todo.text}`}
           disabled={saving}
-          onChange={(e) => {
-            tagChipUndoRef.current = null;
-            setTodos((list) =>
-              list.map((t) =>
-                t.id === todo.id ? { ...t, text: e.target.value } : t,
-              ),
-            );
-          }}
-          onBlur={(e) => {
-            const next = e.target.value.trim();
-            if (
-              next &&
-              next !==
-                peekRecurringTodos().find((t) => t.id === todo.id)?.text
-            ) {
-              void handleUpdate(todo, { text: next });
-            } else if (!next) {
-              void refresh();
-            }
-          }}
-          onKeyDown={(e) => {
-            if (
-              handleTagChipKey(e, {
-                key: `routine:${todo.id}`,
-                value: todo.text,
-                tags: todo.tags,
-                undoRef: tagChipUndoRef,
-                onChange: ({ value, tags }) => {
-                  setTodos((list) =>
-                    list.map((t) =>
-                      t.id === todo.id
-                        ? { ...t, text: value, tags }
-                        : t,
-                    ),
-                  );
-                  void handleUpdate(todo, {
-                    text: value,
-                    tags: normalizeTaskTags(tags),
-                  });
-                },
-              })
-            ) {
-              return;
-            }
-            if (e.key === "Enter") {
-              e.currentTarget.blur();
-            }
-          }}
-          className="h-8 min-w-0 flex-1 basis-40 bg-white text-sm"
-          aria-label="Routine text"
-        />
-        <label className="text-xs">
-          <span className="sr-only">Start</span>
-          <Input
-            type="time"
-            value={todo.startTime ?? ""}
-            disabled={saving}
-            onChange={(e) =>
-              setTodos((list) =>
-                list.map((t) =>
-                  t.id === todo.id
-                    ? { ...t, startTime: e.target.value || undefined }
-                    : t,
-                ),
-              )
-            }
-            onBlur={(e) => {
-              const next = e.target.value || undefined;
-              if (next !== (todo.startTime ?? undefined)) {
-                void handleUpdate(todo, { startTime: next ?? "" });
-              }
-            }}
-            className="h-8 w-[7.5rem] bg-white text-xs"
-            aria-label="Start time"
-          />
-        </label>
-        <span className="text-xs text-muted-foreground">–</span>
-        <label className="text-xs">
-          <span className="sr-only">End</span>
-          <Input
-            type="time"
-            value={todo.endTime ?? ""}
-            disabled={saving}
-            onChange={(e) =>
-              setTodos((list) =>
-                list.map((t) =>
-                  t.id === todo.id
-                    ? { ...t, endTime: e.target.value || undefined }
-                    : t,
-                ),
-              )
-            }
-            onBlur={(e) => {
-              const next = e.target.value || undefined;
-              if (next !== (todo.endTime ?? undefined)) {
-                void handleUpdate(todo, { endTime: next ?? "" });
-              }
-            }}
-            className="h-8 w-[7.5rem] bg-white text-xs"
-            aria-label="End time"
-          />
-        </label>
-        <BoxTagPicker
-          tags={todo.tags}
-          onChange={(tags) => {
-            tagChipUndoRef.current = null;
-            void handleUpdate(todo, { tags: normalizeTaskTags(tags) });
-          }}
-        />
+          onClick={() => startEdit(todo)}
+        >
+          <Pencil className="size-3.5" />
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -313,6 +268,154 @@ export function WeeklyRoutinesPanel() {
         </Button>
       </li>
     );
+  }
+
+  function renderEditRow(todo: RecurringTodo) {
+    if (!editDraft || editingId !== todo.id) return null;
+
+    return (
+      <li
+        key={todo.id}
+        className="flex flex-wrap items-end gap-2 rounded-xl border border-seafoam/40 bg-white/80 px-3 py-2"
+      >
+        <label className="text-sm">
+          <span className="mb-1 block text-xs text-muted-foreground">Day</span>
+          <select
+            value={editDraft.day}
+            disabled={saving}
+            onChange={(e) =>
+              setEditDraft((d) =>
+                d ? { ...d, day: e.target.value as DayKey } : d,
+              )
+            }
+            className="h-9 rounded-lg border border-input bg-white px-2 text-xs"
+            aria-label="Day of week"
+          >
+            {DAYS.map((d) => (
+              <option key={d.key} value={d.key}>
+                {d.short}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="min-w-[12rem] flex-1 text-sm">
+          <span className="mb-1 block text-xs text-muted-foreground">Task</span>
+          <Input
+            ref={editInputRef}
+            value={editDraft.text}
+            disabled={saving}
+            onChange={(e) => {
+              tagChipUndoRef.current = null;
+              setEditDraft((d) => (d ? { ...d, text: e.target.value } : d));
+            }}
+            onKeyDown={(e) => {
+              if (
+                handleTagChipKey(e, {
+                  key: `routine:${todo.id}`,
+                  value: editDraft.text,
+                  tags: editDraft.tags,
+                  undoRef: tagChipUndoRef,
+                  onChange: ({ value, tags }) => {
+                    setEditDraft((d) =>
+                      d ? { ...d, text: value, tags } : d,
+                    );
+                  },
+                })
+              ) {
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                cancelEdit();
+              }
+            }}
+            className="bg-white"
+            aria-label="Routine text"
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-xs text-muted-foreground">Start</span>
+          <Input
+            type="time"
+            value={editDraft.startTime}
+            disabled={saving}
+            onChange={(e) =>
+              setEditDraft((d) =>
+                d
+                  ? { ...d, ...applyStartTimeChange(d, e.target.value) }
+                  : d,
+              )
+            }
+            className="w-[7.5rem] bg-white text-xs"
+            aria-label="Start time"
+          />
+        </label>
+        <label className="text-sm">
+          <span className="mb-1 block text-xs text-muted-foreground">End</span>
+          <Input
+            type="time"
+            value={editDraft.endTime}
+            disabled={saving}
+            onChange={(e) =>
+              setEditDraft((d) =>
+                d ? { ...d, endTime: e.target.value } : d,
+              )
+            }
+            className="w-[7.5rem] bg-white text-xs"
+            aria-label="End time"
+          />
+        </label>
+        <div className="pb-0.5">
+          <BoxTagPicker
+            tags={editDraft.tags}
+            onChange={(tags) => {
+              tagChipUndoRef.current = null;
+              setEditDraft((d) =>
+                d ? { ...d, tags: normalizeTaskTags(tags) } : d,
+              );
+            }}
+          />
+        </div>
+        <Button
+          type="button"
+          size="sm"
+          disabled={saving || !editDraft.text.trim()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void handleSaveEdit(todo)}
+          className="bg-seafoam text-white hover:bg-seafoam/90"
+        >
+          Save
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={saving}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={cancelEdit}
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Delete ${todo.text}`}
+          disabled={saving}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void handleDelete(todo.id)}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </li>
+    );
+  }
+
+  function renderTodoRow(todo: RecurringTodo) {
+    if (editingId === todo.id) {
+      return renderEditRow(todo);
+    }
+    return renderCompactRow(todo);
   }
 
   function renderDraftRow(day: DayKey) {
@@ -363,7 +466,7 @@ export function WeeklyRoutinesPanel() {
             value={draft.startTime}
             disabled={saving}
             onChange={(e) =>
-              setDraft((d) => ({ ...d, startTime: e.target.value }))
+              setDraft((d) => applyStartTimeChange(d, e.target.value))
             }
             className="w-[7.5rem] bg-white/80"
           />
@@ -393,6 +496,7 @@ export function WeeklyRoutinesPanel() {
           type="button"
           size="sm"
           disabled={saving || !draft.text.trim()}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => void handleAdd(day)}
           className="bg-seafoam text-white hover:bg-seafoam/90"
         >
@@ -403,6 +507,7 @@ export function WeeklyRoutinesPanel() {
           variant="ghost"
           size="sm"
           disabled={saving}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={cancelDraft}
         >
           Cancel

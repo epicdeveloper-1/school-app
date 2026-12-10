@@ -7,7 +7,7 @@ import { BoxText } from "@/components/box-text";
 import { HelperText } from "@/components/helper-text";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import type { BoxTag } from "@/lib/box-tags";
 import { normalizeTaskTags } from "@/lib/box-tags";
 import {
@@ -21,6 +21,14 @@ import {
   handleTagChipKey,
   type TagChipUndoState,
 } from "@/lib/tag-chip-key";
+import {
+  DEFAULT_REMINDERS_GROUP_BY_TAG,
+  type RemindersCreatedAtOrder,
+  groupRemindersByPrimaryTag,
+  loadRemindersGroupByTag,
+  sortRemindersByCreatedAt,
+  subscribeRemindersGroupByTag,
+} from "@/lib/reminders-display";
 import {
   Reminder,
   addReminder,
@@ -94,8 +102,9 @@ function ReminderRow({
               <TaskTagPrefixes tags={editTags} separator={false} />
             </span>
           )}
-          <Input
+          <Textarea
             autoFocus
+            rows={1}
             value={draft}
             onChange={(e) => {
               tagChipUndoRef.current = null;
@@ -116,6 +125,7 @@ function ReminderRow({
               ) {
                 return;
               }
+              if (e.key === "Enter" && e.shiftKey) return;
               if (e.key === "Enter") {
                 e.preventDefault();
                 onCommit();
@@ -124,7 +134,7 @@ function ReminderRow({
                 onCancel();
               }
             }}
-            className="h-7 min-w-0 flex-1 basis-28 bg-white/90 text-sm"
+            className="min-h-7 max-h-48 min-w-0 flex-1 basis-28 resize-none bg-white/90 py-1 text-sm leading-snug"
             aria-label="Edit reminder"
           />
           <BoxTagPicker
@@ -160,7 +170,7 @@ function ReminderRow({
               event.preventDefault();
               onBeginEdit();
             }}
-            className={`min-w-0 flex-1 cursor-text break-words rounded-sm text-left text-sm leading-snug outline-none hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/50 ${
+            className={`min-w-0 flex-1 cursor-text break-words whitespace-pre-wrap rounded-sm text-left text-sm leading-snug outline-none hover:bg-secondary/40 focus-visible:ring-2 focus-visible:ring-ring/50 ${
               reminder.done ? "line-through" : ""
             }`}
           >
@@ -217,6 +227,9 @@ export function RemindersPanel() {
   const [editDraft, setEditDraft] = useState(cached?.draft ?? "");
   const [editTags, setEditTags] = useState<BoxTag[]>(cached?.editTags ?? []);
   const [pinTick, setPinTick] = useState(0);
+  const [createdAtOrder, setCreatedAtOrder] =
+    useState<RemindersCreatedAtOrder>("newest");
+  const [groupByTag, setGroupByTag] = useState(DEFAULT_REMINDERS_GROUP_BY_TAG);
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
 
   useEffect(() => {
@@ -233,6 +246,20 @@ export function RemindersPanel() {
       composerTags: draftTags,
     });
   }, [editingId, editDraft, editTags, draft, draftTags]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadRemindersGroupByTag().then((value) => {
+      if (!cancelled) setGroupByTag(value);
+    });
+    const unsubGroup = subscribeRemindersGroupByTag((value) => {
+      if (!cancelled) setGroupByTag(value);
+    });
+    return () => {
+      cancelled = true;
+      unsubGroup();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -300,10 +327,22 @@ export function RemindersPanel() {
     );
   }
 
-  const active = reminders.filter((r) => !r.done);
-  const completed = reminders.filter((r) => r.done);
+  const active = sortRemindersByCreatedAt(
+    reminders.filter((r) => !r.done),
+    createdAtOrder,
+  );
+  const completed = sortRemindersByCreatedAt(
+    reminders.filter((r) => r.done),
+    createdAtOrder,
+  );
+  const activeTagGroups = groupByTag
+    ? groupRemindersByPrimaryTag(active, createdAtOrder)
+    : null;
   // pinTick forces re-check after pin/unpin
   void pinTick;
+
+  const listClassName =
+    "divide-y divide-border/50 rounded-xl border border-border/70 bg-white/50 px-2 py-1 backdrop-blur-sm";
 
   function renderRow(reminder: Reminder) {
     return (
@@ -332,6 +371,30 @@ export function RemindersPanel() {
     );
   }
 
+  function renderActiveList() {
+    if (activeTagGroups) {
+      return (
+        <div className="space-y-3">
+          {activeTagGroups.map((group) => (
+            <details key={group.sortKey} className="group" open>
+              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-muted-foreground hover:bg-secondary/30 hover:text-ink [&::-webkit-details-marker]:hidden">
+                <ChevronDown className="size-4 shrink-0 transition-transform group-open:rotate-180" />
+                {group.label}
+                <span className="text-xs font-normal tabular-nums">
+                  ({group.items.length})
+                </span>
+              </summary>
+              <ul className={`mt-1 ${listClassName}`}>
+                {group.items.map(renderRow)}
+              </ul>
+            </details>
+          ))}
+        </div>
+      );
+    }
+    return <ul className={listClassName}>{active.map(renderRow)}</ul>;
+  }
+
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-8 sm:px-6 sm:py-10">
       <div className="mb-6">
@@ -354,7 +417,8 @@ export function RemindersPanel() {
             <TaskTagPrefixes tags={draftTags} separator={false} />
           </span>
         )}
-        <Input
+        <Textarea
+          rows={1}
           value={draft}
           onChange={(e) => {
             tagChipUndoRef.current = null;
@@ -375,6 +439,7 @@ export function RemindersPanel() {
             ) {
               return;
             }
+            if (e.key === "Enter" && e.shiftKey) return;
             if (e.key === "Enter") {
               e.preventDefault();
               void onAdd();
@@ -382,7 +447,8 @@ export function RemindersPanel() {
           }}
           placeholder="New reminder…"
           aria-label="New reminder"
-          className="min-w-0 flex-1 basis-40 bg-white/90"
+          title="Enter adds; Shift+Enter for a new line"
+          className="min-h-9 max-h-48 min-w-0 flex-1 basis-40 resize-none bg-white/90 py-1.5 text-sm leading-snug"
         />
         <BoxTagPicker
           tags={draftTags}
@@ -403,14 +469,47 @@ export function RemindersPanel() {
         </Button>
       </div>
 
+      {active.length > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Sort</span>
+          <div
+            className="flex rounded-lg border border-border/70 bg-white/70 p-0.5"
+            role="group"
+            aria-label="Sort reminders by date created"
+          >
+            {(
+              [
+                { id: "newest" as const, label: "Newest" },
+                { id: "oldest" as const, label: "Oldest" },
+              ] as const
+            ).map((option) => {
+              const selected = createdAtOrder === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setCreatedAtOrder(option.id)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    selected
+                      ? "bg-ink text-primary-foreground"
+                      : "text-muted-foreground hover:text-ink"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {active.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border/70 px-4 py-8 text-center text-sm text-muted-foreground">
           No open reminders. Add one above.
         </p>
       ) : (
-        <ul className="divide-y divide-border/50 rounded-xl border border-border/70 bg-white/50 px-2 py-1 backdrop-blur-sm">
-          {active.map(renderRow)}
-        </ul>
+        renderActiveList()
       )}
 
       {completed.length > 0 && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ExternalLink, Move } from "lucide-react";
+import { ChevronDown, ExternalLink, Move } from "lucide-react";
 import { EffortBalancer } from "@/components/effort-balancer";
 import { HelperText } from "@/components/helper-text";
 import {
@@ -58,6 +58,22 @@ function parseEmptyDayRowId(id: string): string | null {
   return id.startsWith(EMPTY_DAY_PREFIX)
     ? id.slice(EMPTY_DAY_PREFIX.length)
     : null;
+}
+
+function scheduleDayFullyDone(sessions: ScheduleSession[]): boolean {
+  return (
+    sessions.length > 0 && sessions.every((session) => Boolean(session.done))
+  );
+}
+
+/** Past completed days start collapsed; user toggles override this. */
+function defaultScheduleDayOpen(
+  date: string,
+  sessions: ScheduleSession[],
+  today: string,
+): boolean {
+  if (date < today && scheduleDayFullyDone(sessions)) return false;
+  return true;
 }
 
 function eachIsoDate(startIso: string, endIso: string): string[] {
@@ -285,6 +301,10 @@ export function StudyPlannerPanel() {
   const [weekDayDetailDate, setWeekDayDetailDate] = useState<string | null>(
     null,
   );
+  /** Explicit open/closed overrides keyed by ISO date. */
+  const [scheduleDayOpenOverrides, setScheduleDayOpenOverrides] = useState<
+    Record<string, boolean>
+  >({});
   const [scheduleMoving, setScheduleMoving] = useState(false);
   const [scheduleDragId, setScheduleDragId] = useState<string | null>(null);
   const [scheduleDragHeight, setScheduleDragHeight] = useState(0);
@@ -476,6 +496,7 @@ export function StudyPlannerPanel() {
     cancelEditSubject();
     setPlanState(loaded);
     setSelectedSubjectId(loaded.subjects[0]?.id ?? null);
+    setScheduleDayOpenOverrides({});
     setTab(loaded.generatedSchedule ? "schedule" : "subjects");
     setView("editor");
   }
@@ -982,6 +1003,7 @@ export function StudyPlannerPanel() {
         generatedSchedule: result.schedule,
       });
       setTab("schedule");
+      setScheduleDayOpenOverrides({});
       setScheduleMoving(false);
       setScheduleDragId(null);
       setScheduleDragHeight(0);
@@ -1113,6 +1135,27 @@ export function StudyPlannerPanel() {
       }),
     );
   }, [plan?.generatedSchedule]);
+
+  const scheduleToday = todayIso();
+
+  function isScheduleDayOpen(
+    date: string,
+    sessions: ScheduleSession[],
+  ): boolean {
+    const override = scheduleDayOpenOverrides[date];
+    if (override !== undefined) return override;
+    return defaultScheduleDayOpen(date, sessions, scheduleToday);
+  }
+
+  function toggleScheduleDayOpen(
+    date: string,
+    sessions: ScheduleSession[],
+  ): void {
+    setScheduleDayOpenOverrides((prev) => ({
+      ...prev,
+      [date]: !isScheduleDayOpen(date, sessions),
+    }));
+  }
 
   const sessionDayById = useMemo(() => {
     const map = new Map<string, string>();
@@ -2422,6 +2465,10 @@ export function StudyPlannerPanel() {
                       (s, x) => s + x.minutes,
                       0,
                     );
+                    const open = isScheduleDayOpen(day.date, day.sessions);
+                    const doneCount = day.sessions.filter((s) =>
+                      Boolean(s.done),
+                    ).length;
                     return (
                       <div
                         key={day.date}
@@ -2431,28 +2478,50 @@ export function StudyPlannerPanel() {
                             : "border-dashed border-border/50 bg-white/40"
                         }`}
                       >
-                        <h3 className="mb-2 flex items-center gap-2 text-base font-semibold text-ink">
-                          {formatShort(day.date)}
+                        <button
+                          type="button"
+                          className="mb-0 flex w-full items-center gap-2 text-left text-base font-semibold text-ink"
+                          aria-expanded={open}
+                          onClick={() =>
+                            toggleScheduleDayOpen(day.date, day.sessions)
+                          }
+                        >
+                          <ChevronDown
+                            className={`size-4 shrink-0 text-muted-foreground transition-transform ${
+                              open ? "" : "-rotate-90"
+                            }`}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1">
+                            {formatShort(day.date)}
+                          </span>
                           {day.sessions.length > 0 ? (
                             <span className="rounded-full bg-seafoam/15 px-2 py-0.5 text-xs font-medium text-seafoam">
                               {(total / 60).toFixed(1)}h
                             </span>
                           ) : null}
-                        </h3>
-                        {day.sessions.length === 0 ? (
-                          <ul className="m-0 list-none p-0">
-                            {emptyDayDropRow(day.date)}
-                          </ul>
-                        ) : (
-                          <ul className="m-0 list-none p-0">
-                            {day.sessions.map((session, idx) =>
-                              sessionRow(
-                                session,
-                                session.id || `${session.resourceId}-${idx}`,
-                              ),
-                            )}
-                          </ul>
-                        )}
+                          {!open && day.sessions.length > 0 ? (
+                            <span className="text-xs font-normal text-muted-foreground">
+                              {doneCount}/{day.sessions.length} done
+                            </span>
+                          ) : null}
+                        </button>
+                        {open ? (
+                          day.sessions.length === 0 ? (
+                            <ul className="m-0 mt-2 list-none p-0">
+                              {emptyDayDropRow(day.date)}
+                            </ul>
+                          ) : (
+                            <ul className="m-0 mt-2 list-none p-0">
+                              {day.sessions.map((session, idx) =>
+                                sessionRow(
+                                  session,
+                                  session.id || `${session.resourceId}-${idx}`,
+                                ),
+                              )}
+                            </ul>
+                          )
+                        ) : null}
                       </div>
                     );
                   })}

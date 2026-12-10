@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { SettingsIntro, SiteFooter } from "@/components/profile-copy";
 import { BoardSettingsPanel } from "@/components/board-settings-panel";
+import { RemindersSettingsPanel } from "@/components/reminders-settings-panel";
 import { CalendarSettingsPanel } from "@/components/calendar-settings-panel";
 import { DisplaySettingsPanel } from "@/components/display-settings-panel";
 import { TagSettingsPanel } from "@/components/tag-settings-panel";
@@ -52,6 +53,7 @@ export default function SettingsPage() {
         <div className="mt-6 space-y-8">
           <DisplaySettingsPanel />
           <BoardSettingsPanel />
+          <RemindersSettingsPanel />
           <CalendarSettingsPanel />
           <TagSettingsPanel />
         </div>
