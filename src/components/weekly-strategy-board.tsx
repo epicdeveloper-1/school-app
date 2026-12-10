@@ -1398,13 +1398,15 @@ export function WeeklyStrategyBoard() {
     task: TaskItem,
     carry?: CarryPointer,
   ) {
+    const clock = timeFromClock(task.startTime, task.endTime);
+    const resolved = resolveBoxTime(taskBodyText(task), clock);
     const next: EditingTaskState = {
       day,
       id: task.id,
-      value: taskBodyText(task),
+      value: resolved.text,
       tags: normalizeTaskTags(task.tags),
       source: "task",
-      time: timeFromClock(task.startTime, task.endTime),
+      time: resolved.time,
       estimateMinutes:
         task.estimateMinutes && task.estimateMinutes > 0
           ? task.estimateMinutes
@@ -1423,15 +1425,17 @@ export function WeeklyStrategyBoard() {
     item: RecurringTodoBox,
     estimateMinutes?: number,
   ) {
+    const clock = timeFromClock(item.startTime, item.endTime);
+    const resolved = resolveBoxTime(item.text, clock);
     const next: EditingTaskState = {
       day,
       id: item.id,
-      value: item.text,
+      value: resolved.text,
       tags: normalizeTaskTags(item.tags),
       source: "routine",
       todoId: item.todoId,
       sourceWeekOf: weekOf,
-      time: timeFromClock(item.startTime, item.endTime),
+      time: resolved.time,
       estimateMinutes:
         estimateMinutes && estimateMinutes > 0 ? estimateMinutes : null,
     };
@@ -1555,10 +1559,15 @@ export function WeeklyStrategyBoard() {
       if (!cur) return cur;
       const live = editingTaskRef.current;
       const base = live && live.id === cur.id ? live : cur;
-      // Live ref can already have cleared time while React state still has it.
-      const time = base.time ?? cur.time;
-      if (!time) return cur;
-      const label = formatTimeRange(time.startTime, time.endTime);
+      // Live ref may already have inlined the chip (strict-mode double
+      // invoke or a prior click). Sync React state — do not append again.
+      if (!base.time) {
+        if (!cur.time) return cur;
+        const synced = { ...base, time: null };
+        editingTaskRef.current = synced;
+        return synced;
+      }
+      const label = formatTimeRange(base.time.startTime, base.time.endTime);
       if (!label) return cur;
       const chunk = `(${label})`;
       const value = base.value.trim()
@@ -3497,7 +3506,11 @@ export function WeeklyStrategyBoard() {
                                   separator={Boolean(item.text)}
                                 />
                                 <BoxText
-                                  text={item.text}
+                                  text={
+                                    item.startTime
+                                      ? detachBoardTime(item.text).text
+                                      : item.text
+                                  }
                                   dimmed={item.done}
                                   onChange={(text) =>
                                     setOwnedBoxText(day.key, row, text)
@@ -3724,7 +3737,11 @@ export function WeeklyStrategyBoard() {
                                 separator={Boolean(taskBodyText(task))}
                               />
                               <BoxText
-                                text={taskBodyText(task)}
+                                text={
+                                  task.startTime
+                                    ? detachBoardTime(taskBodyText(task)).text
+                                    : taskBodyText(task)
+                                }
                                 dimmed={task.done}
                                 onChange={(text) =>
                                   setOwnedBoxText(day.key, row, text)

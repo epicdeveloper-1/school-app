@@ -304,8 +304,8 @@ export function applyBoardTimeFromSpace(
   };
 }
 
-/** Pull the last `(time range)` out of box text. Other parentheses stay. */
-export function detachBoardTime(text: string): {
+/** Pull one `(time range)` out of box text (last match). Other parentheses stay. */
+function detachBoardTimeOnce(text: string): {
   text: string;
   time: BoardTimeRange | null;
 } {
@@ -324,6 +324,26 @@ export function detachBoardTime(text: string): {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   return { text: next, time: found.time };
+}
+
+/**
+ * Pull `(time range)` parentheses out of box text. Repeats so a duplicated
+ * trailing range like `(3-4pm) (3-4pm)` does not leave a copy in the title.
+ * Other non-time parentheses stay. Returned `time` is the last range removed.
+ */
+export function detachBoardTime(text: string): {
+  text: string;
+  time: BoardTimeRange | null;
+} {
+  let remaining = text;
+  let time: BoardTimeRange | null = null;
+  for (let guard = 0; guard < 8; guard++) {
+    const once = detachBoardTimeOnce(remaining);
+    if (!once.time) return { text: once.text, time };
+    time = once.time;
+    remaining = once.text;
+  }
+  return { text: remaining, time };
 }
 
 /**
