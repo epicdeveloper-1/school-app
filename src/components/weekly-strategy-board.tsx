@@ -867,6 +867,18 @@ export function WeeklyStrategyBoard() {
   const [draftEstimates, setDraftEstimates] = useState<
     Record<DayKey, number | null>
   >(() => cachedBoard?.draftEstimates ?? emptyDraftEstimates());
+  /** Per-day bump on draft clear so BoardLocalInput resets when parent value stayed "". */
+  const [draftSyncNonce, setDraftSyncNonce] = useState<Record<DayKey, number>>(
+    () => ({
+      monday: 0,
+      tuesday: 0,
+      wednesday: 0,
+      thursday: 0,
+      friday: 0,
+      saturday: 0,
+      sunday: 0,
+    }),
+  );
   const [savedFlash, setSavedFlash] = useState(false);
   const [editingTask, setEditingTask] = useState<EditingTaskState | null>(
     () => cachedBoard?.editingTask ?? null,
@@ -1302,6 +1314,7 @@ export function WeeklyStrategyBoard() {
     setDraftTags((d) => ({ ...d, [day]: [] }));
     setDraftTimes((d) => ({ ...d, [day]: null }));
     setDraftEstimates((d) => ({ ...d, [day]: null }));
+    setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
     timeChipUndoRef.current = null;
     durationChipUndoRef.current = null;
   }
@@ -1749,6 +1762,7 @@ export function WeeklyStrategyBoard() {
     addSubBox(weekOf, boardRowId(parent), resolved.text.trim(), parent);
     setDrafts((current) => ({ ...current, [day]: "" }));
     draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
+    setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
     timeChipUndoRef.current = null;
     durationChipUndoRef.current = null;
     tagChipUndoRef.current = null;
@@ -3809,6 +3823,7 @@ export function WeeklyStrategyBoard() {
                   )}
                   <BoardLocalInput
                     value={drafts[day.key]}
+                    syncNonce={draftSyncNonce[day.key]}
                     onLiveValue={(value) => onDraftLiveValue(day.key, value)}
                     onKeyDown={(e) => {
                       const inputValue = e.currentTarget.value;
