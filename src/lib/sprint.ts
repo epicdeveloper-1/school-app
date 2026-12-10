@@ -20,6 +20,71 @@ export type SprintSplitResult = {
   deltaMs: number | null;
 };
 
+/** Active sprint persisted so remounts / code reloads keep the run. */
+export type SprintSession = {
+  day: string;
+  title: string;
+  splits: SprintSplit[];
+  startedAt: number;
+  pausedMs: number;
+  pauseStarted: number | null;
+  results: SprintSplitResult[];
+  index: number;
+  minimized: boolean;
+};
+
+const SPRINT_SESSION_KEY = "school-app:sprint-session-v1";
+
+export function readSprintSession(): SprintSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(SPRINT_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SprintSession;
+    if (
+      !parsed ||
+      typeof parsed.day !== "string" ||
+      typeof parsed.title !== "string" ||
+      !Array.isArray(parsed.splits) ||
+      typeof parsed.startedAt !== "number"
+    ) {
+      return null;
+    }
+    return {
+      day: parsed.day,
+      title: parsed.title,
+      splits: parsed.splits,
+      startedAt: parsed.startedAt,
+      pausedMs: typeof parsed.pausedMs === "number" ? parsed.pausedMs : 0,
+      pauseStarted:
+        typeof parsed.pauseStarted === "number" ? parsed.pauseStarted : null,
+      results: Array.isArray(parsed.results) ? parsed.results : [],
+      index: typeof parsed.index === "number" ? parsed.index : 0,
+      minimized: Boolean(parsed.minimized),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeSprintSession(session: SprintSession): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(SPRINT_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    /* ignore quota / private mode */
+  }
+}
+
+export function clearSprintSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(SPRINT_SESSION_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Format elapsed ms as `M:SS.hh` or `H:MM:SS.hh`. */
 export function formatSprintClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms));

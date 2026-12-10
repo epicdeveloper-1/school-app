@@ -47,7 +47,12 @@ import {
 } from "@/components/sprint-timer";
 import { SubBoxList, SubBoxToggle } from "@/components/sub-box-list";
 import { handleTaskLinkKey } from "@/components/task-link-key";
-import type { SprintSplit } from "@/lib/sprint";
+import {
+  clearSprintSession,
+  readSprintSession,
+  writeSprintSession,
+  type SprintSplit,
+} from "@/lib/sprint";
 import {
   BoxTag,
   compareBoardBoxes,
@@ -934,7 +939,17 @@ export function WeeklyStrategyBoard() {
     day: DayKey;
     title: string;
     splits: SprintSplit[];
-  } | null>(null);
+  } | null>(() => {
+    const session = readSprintSession();
+    if (!session) return null;
+    const day = session.day as DayKey;
+    if (!DAYS.some((d) => d.key === day)) return null;
+    return {
+      day,
+      title: session.title,
+      splits: session.splits,
+    };
+  });
   useEffect(() => {
     let cancelled = false;
 
@@ -4044,9 +4059,21 @@ export function WeeklyStrategyBoard() {
               }
               return next;
             });
+            const title = `${DAYS.find((d) => d.key === day)?.label ?? "Day"} sprint`;
+            writeSprintSession({
+              day,
+              title,
+              splits,
+              startedAt: Date.now(),
+              pausedMs: 0,
+              pauseStarted: null,
+              results: [],
+              index: 0,
+              minimized: false,
+            });
             setSprintRun({
               day,
-              title: `${DAYS.find((d) => d.key === day)?.label ?? "Day"} sprint`,
+              title,
               splits,
             });
           }}
@@ -4054,12 +4081,16 @@ export function WeeklyStrategyBoard() {
       ) : null}
       {sprintRun ? (
         <SprintTimerPanel
+          day={sprintRun.day}
           title={sprintRun.title}
           splits={sprintRun.splits}
           onCompleteSplit={(split) =>
             completeSprintSplit(sprintRun.day, split)
           }
-          onClose={() => setSprintRun(null)}
+          onEnd={() => {
+            clearSprintSession();
+            setSprintRun(null);
+          }}
         />
       ) : null}
     </div>

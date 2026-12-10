@@ -6,12 +6,15 @@ import { Maximize2, Minimize2, Timer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  clearSprintSession,
   cumulativeEstimateMs,
   formatSprintClock,
   formatSprintDelta,
   paceDeltaMs,
+  readSprintSession,
   segmentEstimateMs,
   sprintTimerTone,
+  writeSprintSession,
   type SprintSplit,
   type SprintSplitResult,
 } from "@/lib/sprint";
@@ -249,24 +252,49 @@ export function SprintPicker({
 }
 
 export function SprintTimerPanel({
+  day,
   title,
   splits,
   onCompleteSplit,
-  onClose,
+  onEnd,
 }: {
+  day: string;
   title: string;
   splits: SprintSplit[];
   /** Mark the split done in the board / planner. */
   onCompleteSplit: (split: SprintSplit) => void;
-  onClose: () => void;
+  /** Confirmed end — clears the sprint from the board. */
+  onEnd: () => void;
 }) {
-  const [startedAt, setStartedAt] = useState(() => Date.now());
+  const restored = useMemo(() => {
+    const session = readSprintSession();
+    if (!session) return null;
+    if (
+      session.day !== day ||
+      session.title !== title ||
+      session.splits.length !== splits.length ||
+      session.splits.some((s, i) => s.id !== splits[i]?.id)
+    ) {
+      return null;
+    }
+    return session;
+  }, [day, title, splits]);
+
+  const [startedAt, setStartedAt] = useState(
+    () => restored?.startedAt ?? Date.now(),
+  );
   const [now, setNow] = useState(() => Date.now());
-  const [pausedMs, setPausedMs] = useState(0);
-  const [pauseStarted, setPauseStarted] = useState<number | null>(null);
-  const [results, setResults] = useState<SprintSplitResult[]>([]);
-  const [index, setIndex] = useState(0);
+  const [pausedMs, setPausedMs] = useState(() => restored?.pausedMs ?? 0);
+  const [pauseStarted, setPauseStarted] = useState<number | null>(
+    () => restored?.pauseStarted ?? null,
+  );
+  const [results, setResults] = useState<SprintSplitResult[]>(
+    () => restored?.results ?? [],
+  );
+  const [index, setIndex] = useState(() => restored?.index ?? 0);
   const [fullscreen, setFullscreen] = useState(false);
+  const [minimized, setMinimized] = useState(() => restored?.minimized ?? false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   const running = pauseStarted == null;
@@ -280,14 +308,39 @@ export function SprintTimerPanel({
   );
 
   useEffect(() => {
+    writeSprintSession({
+      day,
+      title,
+      splits,
+      startedAt,
+      pausedMs,
+      pauseStarted,
+      results,
+      index,
+      minimized,
+    });
+  }, [
+    day,
+    title,
+    splits,
+    startedAt,
+    pausedMs,
+    pauseStarted,
+    results,
+    index,
+    minimized,
+  ]);
+
+  useEffect(() => {
     if (!running || done) return;
     const id = window.setInterval(() => setNow(Date.now()), 50);
     return () => window.clearInterval(id);
   }, [running, done]);
 
   useEffect(() => {
+    if (minimized) return;
     rootRef.current?.focus();
-  }, [fullscreen]);
+  }, [fullscreen, minimized]);
 
   function pauseToggle() {
     if (pauseStarted != null) {
@@ -328,6 +381,18 @@ export function SprintTimerPanel({
     setPauseStarted(null);
     setResults([]);
     setIndex(0);
+    setConfirmEnd(false);
+  }
+
+  function minimize() {
+    setFullscreen(false);
+    setConfirmEnd(false);
+    setMinimized(true);
+  }
+
+  function endSprint() {
+    clearSprintSession();
+    onEnd();
   }
 
   const overallEstimate = cumulatives[splits.length - 1] ?? null;
@@ -348,6 +413,34 @@ export function SprintTimerPanel({
       : tone === "behind"
         ? "text-red-400"
         : "text-white";
+
+  if (typeof document === "undefined") return null;
+
+  if (minimized) {
+    const chip = (
+      <button
+        type="button"
+        onClick={() => setMinimized(false)}
+        aria-label="Restore sprint timer"
+        title="Restore sprint"
+        className="fixed right-4 bottom-4 z-[95] flex max-w-[min(100vw-2rem,20rem)] items-center gap-2 rounded-full border border-white/10 bg-[#141414] px-3 py-2 text-white shadow-2xl outline-none hover:bg-[#1c1c1c]"
+      >
+        <Timer className="size-3.5 shrink-0 text-seafoam" />
+        <span className="min-w-0 truncate text-xs text-white/70">{title}</span>
+        <span
+          className={`font-mono text-sm font-semibold tabular-nums ${timerClass}`}
+        >
+          {formatSprintClock(elapsed)}
+        </span>
+        {pauseStarted != null ? (
+          <span className="text-[10px] tracking-wide text-white/40 uppercase">
+            Paused
+          </span>
+        ) : null}
+      </button>
+    );
+    return createPortal(chip, document.body);
+  }
 
   const splitList = (
     <ul
@@ -411,43 +504,79 @@ export function SprintTimerPanel({
         fullscreen ? "px-4 py-3 sm:px-6 sm:gap-2" : "px-3 py-2"
       }`}
     >
-      <Button
-        type="button"
-        size={fullscreen ? "default" : "sm"}
-        className="flex-1 bg-seafoam text-white hover:bg-seafoam/90"
-        disabled={done || pauseStarted != null}
-        onClick={splitNow}
-      >
-        Split
-      </Button>
-      <Button
-        type="button"
-        size={fullscreen ? "default" : "sm"}
-        variant="secondary"
-        className="bg-white/10 text-white hover:bg-white/20"
-        onClick={pauseToggle}
-      >
-        {pauseStarted != null ? "Resume" : "Pause"}
-      </Button>
-      <Button
-        type="button"
-        size={fullscreen ? "default" : "sm"}
-        variant="secondary"
-        className="bg-white/10 text-white hover:bg-white/20"
-        disabled={results.length === 0}
-        onClick={undoSplit}
-      >
-        Undo
-      </Button>
-      <Button
-        type="button"
-        size={fullscreen ? "default" : "sm"}
-        variant="secondary"
-        className="bg-white/10 text-white hover:bg-white/20"
-        onClick={reset}
-      >
-        Reset
-      </Button>
+      {confirmEnd ? (
+        <>
+          <p className="w-full text-xs text-white/55">
+            End this sprint? Progress stays on the board; the timer closes.
+          </p>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            variant="secondary"
+            className="flex-1 bg-white/10 text-white hover:bg-white/20"
+            onClick={() => setConfirmEnd(false)}
+          >
+            Keep going
+          </Button>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            className="flex-1 bg-red-500/90 text-white hover:bg-red-500"
+            onClick={endSprint}
+          >
+            End sprint
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            className="flex-1 bg-seafoam text-white hover:bg-seafoam/90"
+            disabled={done || pauseStarted != null}
+            onClick={splitNow}
+          >
+            Split
+          </Button>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            variant="secondary"
+            className="bg-white/10 text-white hover:bg-white/20"
+            onClick={pauseToggle}
+          >
+            {pauseStarted != null ? "Resume" : "Pause"}
+          </Button>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            variant="secondary"
+            className="bg-white/10 text-white hover:bg-white/20"
+            disabled={results.length === 0}
+            onClick={undoSplit}
+          >
+            Undo
+          </Button>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            variant="secondary"
+            className="bg-white/10 text-white hover:bg-white/20"
+            onClick={reset}
+          >
+            Reset
+          </Button>
+          <Button
+            type="button"
+            size={fullscreen ? "default" : "sm"}
+            variant="secondary"
+            className="bg-white/10 text-white/80 hover:bg-white/20"
+            onClick={() => setConfirmEnd(true)}
+          >
+            End
+          </Button>
+        </>
+      )}
     </div>
   );
 
@@ -469,6 +598,13 @@ export function SprintTimerPanel({
         ) {
           return;
         }
+        if (confirmEnd) {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            setConfirmEnd(false);
+          }
+          return;
+        }
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
           splitNow();
@@ -477,7 +613,7 @@ export function SprintTimerPanel({
           if (fullscreen) {
             setFullscreen(false);
           } else {
-            onClose();
+            minimize();
           }
         } else if (event.key === "f" || event.key === "F") {
           event.preventDefault();
@@ -510,7 +646,7 @@ export function SprintTimerPanel({
             {done
               ? "Finished"
               : `${index + 1} / ${splits.length} · Space to split${
-                  fullscreen ? " · Esc to exit full screen" : ""
+                  fullscreen ? " · Esc to exit full screen" : " · Esc to minimize"
                 }`}
           </p>
         </div>
@@ -530,8 +666,9 @@ export function SprintTimerPanel({
           </button>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close sprint"
+            onClick={minimize}
+            aria-label="Minimize sprint"
+            title="Minimize"
             className="rounded p-1 text-white/50 hover:bg-white/10 hover:text-white"
           >
             <X className="size-4" />
@@ -602,6 +739,5 @@ export function SprintTimerPanel({
     </div>
   );
 
-  if (typeof document === "undefined") return null;
   return createPortal(panel, document.body);
 }
