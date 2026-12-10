@@ -1919,7 +1919,7 @@ export function DueCalendar() {
                   )}
                 </div>
               </div>
-              <div className="relative z-[60] mt-4 flex flex-wrap gap-2">
+              <div className="mt-4 flex flex-wrap gap-2">
                 <Button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}

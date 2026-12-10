@@ -136,15 +136,23 @@ export type BoardTimeRange = {
   endTime?: string;
 };
 
+/** `.5` immediately after an hour is shorthand for `:30` (e.g. `9.5` → `9:30`). */
+function expandBoardDecimalHalfHours(compact: string): string {
+  return compact.replace(/(\d{1,2})\.5(?![0-9.])/g, "$1:30");
+}
+
 /**
  * Parse a board-box time inside parentheses: a range or a single clock.
  * Spaces are ignored. `am` / `pm` are case-insensitive and may include periods.
  * One meridian applies to both ends of a range. Neither meridian defaults to PM.
- * `(3-5)` is `3:00`–`5:00`. `(3)` is `3:00` PM. Hours outside 1–12 with no
- * meridian are 24-hour.
+ * `(3-5)` is `3:00`–`5:00`. `(3)` is `3:00` PM. `(9.5)` is `9:30` (same AM/PM
+ * rules as `(9)`). Only `.5` is accepted as a decimal minute shorthand. Hours
+ * outside 1–12 with no meridian are 24-hour.
  */
 export function parseBoardTimeRange(inner: string): BoardTimeRange | null {
-  const compact = inner.replace(/\s+/g, "").replace(/[–—−]/g, "-");
+  const compact = expandBoardDecimalHalfHours(
+    inner.replace(/\s+/g, "").replace(/[–—−]/g, "-"),
+  );
   const match = compact.match(
     /^(\d{1,2})(?::(\d{1,2}))?((?:a|p)\.?m\.?)?(?:-(\d{1,2})(?::(\d{1,2}))?((?:a|p)\.?m\.?)?)?$/i,
   );

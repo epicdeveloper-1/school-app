@@ -107,24 +107,26 @@ export function BlankAccountPanel() {
       <div className="mt-4 flex flex-wrap gap-2">
         {email ? (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => {
-                setPending(true);
-                setError(null);
-                void forcePullFromCloud()
-                  .catch((err: unknown) => {
-                    setError(
-                      err instanceof Error ? err.message : "Pull failed.",
-                    );
-                  })
-                  .finally(() => setPending(false));
-              }}
-            >
-              {pending ? "Working…" : "Pull from cloud"}
-            </Button>
+            {!cloudOnly ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => {
+                  setPending(true);
+                  setError(null);
+                  void forcePullFromCloud()
+                    .catch((err: unknown) => {
+                      setError(
+                        err instanceof Error ? err.message : "Pull failed.",
+                      );
+                    })
+                    .finally(() => setPending(false));
+                }}
+              >
+                {pending ? "Working…" : "Pull from cloud"}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"

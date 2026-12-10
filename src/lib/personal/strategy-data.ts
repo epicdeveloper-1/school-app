@@ -336,7 +336,6 @@ export function isLegacyAcademicDayTask(
     if (/^Water Boys$/i.test(t)) return true;
     if (/^Water Boys Rehearsal$/i.test(t)) return true;
     if (/^Vocal Techniques\b/i.test(t)) return true;
-    if (/^Voice lesson\b/i.test(t)) return true;
     return false;
   }
 

@@ -108,7 +108,7 @@ export function BoxTagPicker({
         <div
           role="listbox"
           aria-multiselectable
-          className={`absolute top-full z-50 mt-1 w-44 rounded-xl border border-border/80 bg-white p-1.5 shadow-lg ${
+          className={`absolute top-full z-50 mt-1 max-h-64 w-44 overflow-y-auto overscroll-contain rounded-xl border border-border/80 bg-white p-1.5 shadow-lg ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >

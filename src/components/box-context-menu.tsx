@@ -249,8 +249,8 @@ export function BoxContextMenu({
                   ? (formatTimeRange(time.startTime, time.endTime) ?? "")
                   : ""
               }
-              placeholder="3-5pm"
-              errorHint="Use 3pm or 3-5pm"
+              placeholder="3-5pm or 9.5"
+              errorHint="Use 3pm, 9.5 (9:30), or 3-5pm"
               note={scopeNote}
               onCancel={() => setPanel("menu")}
               onCommit={(raw) => {
