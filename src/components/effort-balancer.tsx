@@ -8,11 +8,18 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { HelperText } from "@/components/helper-text";
-import { listDueEvents, type DueEvent } from "@/lib/due-events";
+import {
+  listDueEvents,
+  peekDueEvents,
+  reloadDueEventsStoreFromDisk,
+  subscribeDueEvents,
+  type DueEvent,
+} from "@/lib/due-events";
 import {
   applyCalendarAvailability,
   asManualAvailability,
   computeCalendarDayAvailability,
+  listCalendarBusyBlocks,
 } from "@/lib/study-planner/calendar-availability";
 import {
   dayCapacityMinutes,
@@ -34,6 +41,7 @@ import type {
 } from "@/lib/study-planner/types";
 import {
   formatClockTime,
+  formatTimeRange,
   normalizeClockTime,
 } from "@/lib/task-time";
 
@@ -93,6 +101,13 @@ const FALLBACK_COLORS = [
   "#047857",
   "#c2410c",
 ];
+
+function hhmmFromMins(mins: number): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(mins)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
 
 function formatShort(iso: string): string {
   const d = new Date(iso + "T12:00:00");
@@ -216,6 +231,12 @@ export function EffortBalancer({
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    return subscribeDueEvents(() => {
+      setCalendarEvents(peekDueEvents());
+    });
   }, []);
 
   useEffect(() => {
@@ -558,6 +579,8 @@ export function EffortBalancer({
     setCalendarRefreshBusy(true);
     setCalendarRefreshNote(null);
     try {
+      // Re-read disk so cloud / other-tab event edits aren't stuck in memory.
+      await reloadDueEventsStoreFromDisk();
       const events = await listDueEvents();
       setCalendarEvents(events);
       const next = applyCalendarAvailability(plan, events);
@@ -588,6 +611,11 @@ export function EffortBalancer({
       plan.settings,
     );
   }, [selectedDate, calendarEvents, plan.settings]);
+
+  const calendarBusyBlocks = useMemo(() => {
+    if (!selectedDate) return [];
+    return listCalendarBusyBlocks(selectedDate, calendarEvents);
+  }, [selectedDate, calendarEvents]);
 
   // Manual locks win; otherwise live-compute from calendar (not stale Generate).
   const dayOverride =
@@ -962,6 +990,30 @@ export function EffortBalancer({
                     plan.settings.restWeekdays ?? [],
                   ) && " · weekly rest day"}
                 </p>
+                {dayOverride?.source === "calendar" &&
+                  calendarBusyBlocks.length > 0 && (
+                    <ul className="mt-2 space-y-0.5 text-sm text-muted-foreground">
+                      {calendarBusyBlocks.map((block) => {
+                        const range = formatTimeRange(
+                          hhmmFromMins(block.start),
+                          hhmmFromMins(block.end),
+                        );
+                        return (
+                          <li key={`${block.start}-${block.end}-${block.title}`}>
+                            Busy {range ?? "—"}
+                            {block.title ? ` · ${block.title}` : ""}
+                            <span className="opacity-70"> (±30m buffer)</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                {dayOverride?.source === "calendar" &&
+                  calendarBusyBlocks.length === 0 && (
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      No timed calendar events on this day.
+                    </p>
+                  )}
 
                 <div className="mt-3 flex items-center gap-2">
                   <input

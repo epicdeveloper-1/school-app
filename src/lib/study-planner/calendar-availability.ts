@@ -107,24 +107,10 @@ function busyIntervalsForDate(events: readonly DueEvent[], date: string): Interv
   return busyIntervalsForInstances(instances)
 }
 
-/**
- * Derive a day's study window from defaults + timed calendar events.
- *
- * - Default horizon: settings.defaultDayStart → defaultDayEnd (soft fallback
- *   1:30pm–10:30pm when unset).
- * - Timed events block study for ±30 minutes around them.
- * - If any event starts before the default start (already awake), the horizon
- *   opens at the end of those morning busy blocks (e.g. event until 11:00 →
- *   study from 11:30).
- * - Mid-day events carve free minutes out of the horizon (freeMinutes).
- */
-export function computeCalendarDayAvailability(
-  date: string,
-  events: readonly DueEvent[],
-  settings: PlanSettings,
-  /** Optional pre-indexed instances for this date (avoids re-expanding). */
-  instancesForDate?: readonly DueEventInstance[]
-): DayAvailability {
+function studyHorizon(
+  busy: Interval[],
+  settings: PlanSettings
+): Interval | null {
   const defaultStart = parseClockTime(
     settings.defaultDayStart ?? SETTINGS_FALLBACKS.defaultDayStart
   )
@@ -132,13 +118,9 @@ export function computeCalendarDayAvailability(
     settings.defaultDayEnd ?? SETTINGS_FALLBACKS.defaultDayEnd
   )
   if (defaultStart === null || defaultEnd === null || defaultEnd <= defaultStart) {
-    return { rest: true, source: 'calendar', freeMinutes: 0 }
+    return null
   }
 
-  const busy =
-    instancesForDate != null
-      ? busyIntervalsForInstances(instancesForDate)
-      : busyIntervalsForDate(events, date)
   // Already-awake rule: any busy block that begins before the default start
   // (including "until 11:15" morning events) opens the day at that block's
   // buffered end — e.g. ends 11:15 → study from 11:45.
@@ -150,19 +132,70 @@ export function computeCalendarDayAvailability(
   if (morningBusy.length > 0) {
     horizonStart = Math.max(...morningBusy.map((b) => b.end))
   }
-  const horizonEnd = defaultEnd
+  return { start: horizonStart, end: defaultEnd }
+}
 
-  if (horizonStart >= horizonEnd) {
+/** Timed calendar blocks for a date (includes ±buffer), with event titles. */
+export function listCalendarBusyBlocks(
+  date: string,
+  events: readonly DueEvent[]
+): { start: number; end: number; title: string }[] {
+  const instances = expandEventInstances(events).filter((e) =>
+    eventCoversDate(e, date)
+  )
+  const out: { start: number; end: number; title: string }[] = []
+  for (const inst of instances) {
+    const interval = eventBusyInterval(inst)
+    if (!interval) continue
+    out.push({
+      start: interval.start,
+      end: interval.end,
+      title: inst.title?.trim() || 'Event'
+    })
+  }
+  return out.sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+/**
+ * Derive a day's study window from defaults + timed calendar events.
+ *
+ * - Default horizon: settings.defaultDayStart → defaultDayEnd (soft fallback
+ *   1:30pm–10:30pm when unset).
+ * - Timed events block study for ±30 minutes around them.
+ * - If any event starts before the default start (already awake), the horizon
+ *   opens at the end of those morning busy blocks (e.g. event until 11:00 →
+ *   study from 11:30).
+ * - Mid-day events carve free minutes out of the horizon (freeMinutes).
+ * - availableFrom / availableUntil stay the outer free edges (first start →
+ *   last end); holes in the middle only shrink freeMinutes.
+ */
+export function computeCalendarDayAvailability(
+  date: string,
+  events: readonly DueEvent[],
+  settings: PlanSettings,
+  /** Optional pre-indexed instances for this date (avoids re-expanding). */
+  instancesForDate?: readonly DueEventInstance[]
+): DayAvailability {
+  const busy =
+    instancesForDate != null
+      ? busyIntervalsForInstances(instancesForDate)
+      : busyIntervalsForDate(events, date)
+  const horizon = studyHorizon(busy, settings)
+  if (!horizon) {
+    return { rest: true, source: 'calendar', freeMinutes: 0 }
+  }
+
+  if (horizon.start >= horizon.end) {
     return {
       rest: true,
       source: 'calendar',
       freeMinutes: 0,
-      availableFrom: minsToHhmm(horizonStart),
-      availableUntil: minsToHhmm(horizonEnd)
+      availableFrom: minsToHhmm(horizon.start),
+      availableUntil: minsToHhmm(horizon.end)
     }
   }
 
-  const free = subtractBusy({ start: horizonStart, end: horizonEnd }, busy)
+  const free = subtractBusy(horizon, busy)
   const freeMinutes = free.reduce((sum, f) => sum + (f.end - f.start), 0)
 
   if (freeMinutes <= 0 || free.length === 0) {
@@ -170,8 +203,8 @@ export function computeCalendarDayAvailability(
       rest: true,
       source: 'calendar',
       freeMinutes: 0,
-      availableFrom: minsToHhmm(horizonStart),
-      availableUntil: minsToHhmm(horizonEnd)
+      availableFrom: minsToHhmm(horizon.start),
+      availableUntil: minsToHhmm(horizon.end)
     }
   }
 
