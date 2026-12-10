@@ -375,10 +375,13 @@ export function SprintTimerPanel({
   }
 
   function reset() {
-    setStartedAt(Date.now());
-    setNow(Date.now());
+    const t = Date.now();
+    const wasPaused = pauseStarted != null;
+    setStartedAt(t);
+    setNow(t);
     setPausedMs(0);
-    setPauseStarted(null);
+    // Keep pause status: stay paused if paused, keep running if running.
+    setPauseStarted(wasPaused ? t : null);
     setResults([]);
     setIndex(0);
     setConfirmEnd(false);
