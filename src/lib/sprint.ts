@@ -85,6 +85,76 @@ export function clearSprintSession(): void {
   }
 }
 
+/** Board snapshot used to refresh / reorder an in-progress sprint. */
+export type SprintBoardCandidate = {
+  id: string;
+  label: string;
+  estimateMinutes?: number;
+  rowId: string;
+  subId?: string;
+};
+
+function refreshSplitFromBoard(
+  split: SprintSplit,
+  board: Map<string, SprintBoardCandidate>,
+): SprintSplit {
+  const hit = board.get(split.id);
+  if (!hit) return split;
+  return {
+    ...split,
+    label: hit.label,
+    estimateMinutes: hit.estimateMinutes,
+    rowId: hit.rowId,
+    subId: hit.subId,
+  };
+}
+
+function splitsMatch(a: SprintSplit[], b: SprintSplit[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((split, i) => {
+    const other = b[i]!;
+    return (
+      split.id === other.id &&
+      split.label === other.label &&
+      split.estimateMinutes === other.estimateMinutes &&
+      split.rowId === other.rowId &&
+      split.subId === other.subId
+    );
+  });
+}
+
+/**
+ * Keep finished + current splits fixed; refresh metadata and reorder the
+ * remaining queue to match the board. Drops upcoming splits whose boxes
+ * are gone. Does not add new board boxes mid-sprint.
+ */
+export function syncSprintSplitsWithBoard(
+  splits: SprintSplit[],
+  index: number,
+  boardCandidates: SprintBoardCandidate[],
+): SprintSplit[] | null {
+  const board = new Map(boardCandidates.map((c) => [c.id, c]));
+  const order = new Map(boardCandidates.map((c, i) => [c.id, i]));
+  const safeIndex = Math.max(0, Math.min(index, splits.length));
+
+  const head = splits
+    .slice(0, safeIndex + (safeIndex < splits.length ? 1 : 0))
+    .map((split) => refreshSplitFromBoard(split, board));
+
+  const upcoming = splits
+    .slice(head.length)
+    .filter((split) => board.has(split.id))
+    .map((split) => refreshSplitFromBoard(split, board))
+    .sort(
+      (a, b) =>
+        (order.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+        (order.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+    );
+
+  const next = [...head, ...upcoming];
+  return splitsMatch(next, splits) ? null : next;
+}
+
 /** Format elapsed ms as `M:SS.hh` or `H:MM:SS.hh`. */
 export function formatSprintClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms));

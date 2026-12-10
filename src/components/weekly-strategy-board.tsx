@@ -51,6 +51,7 @@ import { handleTaskLinkKey } from "@/components/task-link-key";
 import {
   clearSprintSession,
   readSprintSession,
+  syncSprintSplitsWithBoard,
   writeSprintSession,
   type SprintSplit,
 } from "@/lib/sprint";
@@ -1274,6 +1275,65 @@ export function WeeklyStrategyBoard() {
         [day]: next,
       },
     }));
+    syncActiveSprintAfterReorder(day, next, allRows);
+  }
+
+  function sprintCandidatesFromRows(rows: DayBoardRow[]): SprintCandidate[] {
+    const out: SprintCandidate[] = [];
+    for (const row of rows) {
+      const rowId = boardRowId(row);
+      const label = boardRowLabel(row);
+      const done = rowSortKey(row, csWeek).done;
+      const subs = subboxesFor(row);
+      if (subs.length > 0) {
+        for (const sub of subs) {
+          out.push({
+            id: `${rowId}:${sub.id}`,
+            label: visibleTaskText(sub.text) || "Sub-box",
+            estimateMinutes: sub.estimateMinutes,
+            rowId,
+            subId: sub.id,
+            groupLabel: visibleTaskText(label) || label,
+            done: sub.done,
+          });
+        }
+      } else {
+        out.push({
+          id: rowId,
+          label: visibleTaskText(label) || label,
+          estimateMinutes: estimateMinutesFor(row) ?? undefined,
+          rowId,
+          done,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Mirror board box order into the active sprint queue for this day. */
+  function syncActiveSprintAfterReorder(
+    day: DayKey,
+    boxOrder: string[],
+    rows: DayBoardRow[],
+  ) {
+    if (!sprintRun || sprintRun.day !== day) return;
+    const rowsById = new Map(rows.map((row) => [boardRowId(row), row]));
+    const orderedRows = boxOrder
+      .map((id) => rowsById.get(id))
+      .filter((row): row is DayBoardRow => Boolean(row));
+    const candidates = sprintCandidatesFromRows(orderedRows);
+    const session = readSprintSession();
+    const index = session && session.day === day ? session.index : 0;
+    const synced = syncSprintSplitsWithBoard(
+      sprintRun.splits,
+      index,
+      candidates,
+    );
+    if (!synced) return;
+    if (session && session.day === day) {
+      writeSprintSession({ ...session, splits: synced });
+    }
+    setSprintRun({ ...sprintRun, splits: synced });
   }
 
   function removeTask(day: DayKey, id: string) {
@@ -2669,36 +2729,7 @@ export function WeeklyStrategyBoard() {
   }
 
   function sprintCandidatesForDay(day: DayKey): SprintCandidate[] {
-    const rows = sortedDayRows(day);
-    const out: SprintCandidate[] = [];
-    for (const row of rows) {
-      const rowId = boardRowId(row);
-      const label = boardRowLabel(row);
-      const done = rowSortKey(row, csWeek).done;
-      const subs = subboxesFor(row);
-      if (subs.length > 0) {
-        for (const sub of subs) {
-          out.push({
-            id: `${rowId}:${sub.id}`,
-            label: visibleTaskText(sub.text) || "Sub-box",
-            estimateMinutes: sub.estimateMinutes,
-            rowId,
-            subId: sub.id,
-            groupLabel: visibleTaskText(label) || label,
-            done: sub.done,
-          });
-        }
-      } else {
-        out.push({
-          id: rowId,
-          label: visibleTaskText(label) || label,
-          estimateMinutes: estimateMinutesFor(row) ?? undefined,
-          rowId,
-          done,
-        });
-      }
-    }
-    return out;
+    return sprintCandidatesFromRows(sortedDayRows(day));
   }
 
   function completeSprintSplit(day: DayKey, split: SprintSplit) {
