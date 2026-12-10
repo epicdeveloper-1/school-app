@@ -288,6 +288,7 @@ export function StudyPlannerPanel() {
   const [view, setView] = useState<View>("home");
   const [summaries, setSummaries] = useState<PlanSummary[]>([]);
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [planNameDraft, setPlanNameDraft] = useState("");
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(
     null,
   );
@@ -447,6 +448,7 @@ export function StudyPlannerPanel() {
   function setPlanState(next: Plan | null) {
     planRef.current = next;
     setPlan(next);
+    setPlanNameDraft(next?.name ?? "");
   }
 
   async function flushSave() {
@@ -1538,11 +1540,14 @@ export function StudyPlannerPanel() {
               <label className={labelClass}>Plan name</label>
               <input
                 className={fieldClass}
-                value={plan.name}
-                onChange={(e) => {
+                value={planNameDraft}
+                onChange={(e) => setPlanNameDraft(e.target.value)}
+                onBlur={() => {
                   const current = planRef.current;
                   if (!current) return;
-                  persist({ ...current, name: e.target.value });
+                  const name = planNameDraft.trim() || "Untitled plan";
+                  if (name === current.name) return;
+                  persist({ ...current, name });
                 }}
               />
             </div>

@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
+import { BoardLocalInput } from "@/components/board-local-input";
 import { BoxTagPicker, TaskTagPrefixes } from "@/components/box-tag-picker";
 import { BoxContextMenu, DismissBoxMenu } from "@/components/box-context-menu";
 import {
@@ -872,7 +872,16 @@ export function WeeklyStrategyBoard() {
     () => cachedBoard?.editingTask ?? null,
   );
   const editingTaskRef = useRef(editingTask);
-  editingTaskRef.current = editingTask;
+  const draftsLiveRef = useRef(drafts);
+  const draftTagsRef = useRef(draftTags);
+  const draftTimesRef = useRef(draftTimes);
+  const draftEstimatesRef = useRef(draftEstimates);
+  draftTagsRef.current = draftTags;
+  draftTimesRef.current = draftTimes;
+  draftEstimatesRef.current = draftEstimates;
+  useEffect(() => {
+    draftsLiveRef.current = drafts;
+  }, [drafts]);
   const suppressEditBlurRef = useRef(false);
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
   const [selectedTagIndex, setSelectedTagIndex] = useState<number | null>(null);
@@ -912,28 +921,67 @@ export function WeeklyStrategyBoard() {
     editId?: string;
   } | null>(null);
 
-  useEffect(() => {
+  function writeBoardEditCache() {
+    const liveDrafts = draftsLiveRef.current;
     const hasComposer = DAYS.some((day) => {
       const key = day.key;
       return (
-        drafts[key].trim().length > 0 ||
-        draftTags[key].length > 0 ||
-        draftTimes[key] != null ||
-        draftEstimates[key] != null
+        liveDrafts[key].trim().length > 0 ||
+        draftTagsRef.current[key].length > 0 ||
+        draftTimesRef.current[key] != null ||
+        draftEstimatesRef.current[key] != null
       );
     });
-    if (!editingTask && !hasComposer) {
+    if (!editingTaskRef.current && !hasComposer) {
       clearEditDraft(BOARD_EDIT_KEY);
       return;
     }
     putEditDraft<BoardEditPersist>(BOARD_EDIT_KEY, {
-      drafts,
-      draftTags,
-      draftTimes,
-      draftEstimates,
-      editingTask,
+      drafts: liveDrafts,
+      draftTags: draftTagsRef.current,
+      draftTimes: draftTimesRef.current,
+      draftEstimates: draftEstimatesRef.current,
+      editingTask: editingTaskRef.current,
     });
+  }
+
+  useEffect(() => {
+    writeBoardEditCache();
   }, [drafts, draftTags, draftTimes, draftEstimates, editingTask]);
+
+  function patchEditingValue(
+    value: string,
+    extra?: Partial<
+      Pick<EditingTaskState, "tags" | "time" | "estimateMinutes">
+    >,
+  ) {
+    const live = editingTaskRef.current;
+    if (!live) return;
+    const next = { ...live, value, ...extra };
+    editingTaskRef.current = next;
+    setEditingTask(next);
+    writeBoardEditCache();
+  }
+
+  function onEditingLiveValue(value: string) {
+    const live = editingTaskRef.current;
+    if (!live) return;
+    editingTaskRef.current = { ...live, value };
+    tagChipUndoRef.current = null;
+    timeChipUndoRef.current = null;
+    durationChipUndoRef.current = null;
+    setSelectedTagIndex((cur) => (cur === null ? cur : null));
+    writeBoardEditCache();
+  }
+
+  function onDraftLiveValue(day: DayKey, value: string) {
+    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: value };
+    tagChipUndoRef.current = null;
+    timeChipUndoRef.current = null;
+    durationChipUndoRef.current = null;
+    setSelectedTagIndex((cur) => (cur === null ? cur : null));
+    writeBoardEditCache();
+  }
 
   const weekDues = useMemo(
     () => (plan ? eventsForWeek(dueEvents, plan.weekOf) : []),
@@ -1217,7 +1265,10 @@ export function WeeklyStrategyBoard() {
   }
 
   function addTask(day: DayKey) {
-    const resolvedTime = resolveBoxTime(drafts[day], draftTimes[day]);
+    const resolvedTime = resolveBoxTime(
+      draftsLiveRef.current[day],
+      draftTimes[day],
+    );
     const resolved = resolveBoxDuration(
       resolvedTime.text,
       draftEstimates[day],
@@ -1247,6 +1298,7 @@ export function WeeklyStrategyBoard() {
       days: { ...prev.days, [day]: [...prev.days[day], item] },
     }));
     setDrafts((d) => ({ ...d, [day]: "" }));
+    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
     setDraftTags((d) => ({ ...d, [day]: [] }));
     setDraftTimes((d) => ({ ...d, [day]: null }));
     setDraftEstimates((d) => ({ ...d, [day]: null }));
@@ -1486,7 +1538,10 @@ export function WeeklyStrategyBoard() {
   function setEditingTags(tags: BoxTag[]) {
     setEditingTask((cur) => {
       if (!cur) return cur;
-      const next = { ...cur, tags: normalizeTaskTags(tags) };
+      const live = editingTaskRef.current;
+      const value =
+        live && live.id === cur.id ? live.value : cur.value;
+      const next = { ...cur, value, tags: normalizeTaskTags(tags) };
       editingTaskRef.current = next;
       return next;
     });
@@ -1498,13 +1553,15 @@ export function WeeklyStrategyBoard() {
     tagChipUndoRef.current = null;
     setEditingTask((cur) => {
       if (!cur?.time) return cur;
-      const label = formatTimeRange(cur.time.startTime, cur.time.endTime);
+      const live = editingTaskRef.current;
+      const base = live && live.id === cur.id ? live : cur;
+      const label = formatTimeRange(base.time!.startTime, base.time!.endTime);
       if (!label) return cur;
       const chunk = `(${label})`;
-      const value = cur.value.trim()
-        ? `${cur.value.trimEnd()} ${chunk}`
+      const value = base.value.trim()
+        ? `${base.value.trimEnd()} ${chunk}`
         : chunk;
-      const next = { ...cur, value, time: null };
+      const next = { ...base, value, time: null };
       editingTaskRef.current = next;
       return next;
     });
@@ -1514,8 +1571,10 @@ export function WeeklyStrategyBoard() {
     cur: NonNullable<typeof editingTask>,
     estimateMinutes: number | null,
   ) {
+    const live = editingTaskRef.current;
+    const base = live && live.id === cur.id ? live : cur;
     const next: EditingTaskState = {
-      ...cur,
+      ...base,
       estimateMinutes:
         estimateMinutes && estimateMinutes > 0 ? estimateMinutes : null,
     };
@@ -1658,7 +1717,10 @@ export function WeeklyStrategyBoard() {
   function addDraftSubBox(day: DayKey) {
     const rows = sortedDayRows(day);
     const parent = [...rows].reverse().find((row) => !row.carry) ?? null;
-    const resolvedTime = resolveBoxTime(drafts[day], draftTimes[day]);
+    const resolvedTime = resolveBoxTime(
+      draftsLiveRef.current[day],
+      draftTimes[day],
+    );
     const resolved = resolveBoxDuration(
       resolvedTime.text,
       draftEstimates[day],
@@ -1674,6 +1736,7 @@ export function WeeklyStrategyBoard() {
     }
     addSubBox(weekOf, boardRowId(parent), resolved.text.trim(), parent);
     setDrafts((current) => ({ ...current, [day]: "" }));
+    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
     timeChipUndoRef.current = null;
     durationChipUndoRef.current = null;
     tagChipUndoRef.current = null;
@@ -2285,9 +2348,13 @@ export function WeeklyStrategyBoard() {
   ) {
     setEditingTask((cur) => {
       if (!cur || cur.id !== id) return cur;
+      const live = editingTaskRef.current;
+      const base = live && live.id === id ? live : cur;
       const value =
-        patch.time !== undefined ? detachBoardTime(cur.value).text : cur.value;
-      const next = { ...cur, ...patch, value };
+        patch.time !== undefined
+          ? detachBoardTime(base.value).text
+          : base.value;
+      const next = { ...base, ...patch, value };
       editingTaskRef.current = next;
       return next;
     });
@@ -3268,38 +3335,22 @@ export function WeeklyStrategyBoard() {
                                     />
                                   </span>
                                 )}
-                                <Input
+                                <BoardLocalInput
                                   autoFocus
                                   value={editingTask.value}
-                                  onChange={(e) => {
-                                    const value = e.target.value;
-                                    tagChipUndoRef.current = null;
-                                    timeChipUndoRef.current = null;
-                                    durationChipUndoRef.current = null;
-                                    setSelectedTagIndex(null);
-                                    setEditingTask((cur) => {
-                                      if (!cur) return cur;
-                                      const next = { ...cur, value };
-                                      editingTaskRef.current = next;
-                                      return next;
-                                    });
-                                  }}
+                                  onLiveValue={onEditingLiveValue}
                                   onKeyDown={(e) => {
+                                    const inputValue = e.currentTarget.value;
                                     if (
                                       handleTimeChipKey(e, {
                                         key: `edit:${editingTask.id}`,
-                                        value: editingTask.value,
+                                        value: inputValue,
                                         time: editingTask.time,
                                         undoRef: timeChipUndoRef,
                                         onChange: ({ value, time }) => {
                                           tagChipUndoRef.current = null;
                                           durationChipUndoRef.current = null;
-                                          setEditingTask((cur) => {
-                                            if (!cur) return cur;
-                                            const next = { ...cur, value, time };
-                                            editingTaskRef.current = next;
-                                            return next;
-                                          });
+                                          patchEditingValue(value, { time });
                                         },
                                       })
                                     ) {
@@ -3308,7 +3359,7 @@ export function WeeklyStrategyBoard() {
                                     if (
                                       handleDurationChipKey(e, {
                                         key: `edit:${editingTask.id}`,
-                                        value: editingTask.value,
+                                        value: inputValue,
                                         estimateMinutes:
                                           editingTask.estimateMinutes,
                                         undoRef: durationChipUndoRef,
@@ -3320,8 +3371,9 @@ export function WeeklyStrategyBoard() {
                                           timeChipUndoRef.current = null;
                                           const cur = editingTaskRef.current;
                                           if (!cur) return;
+                                          patchEditingValue(value);
                                           applyEditingDuration(
-                                            { ...cur, value },
+                                            cur,
                                             estimateMinutes,
                                           );
                                         },
@@ -3333,17 +3385,12 @@ export function WeeklyStrategyBoard() {
                                       applyEditTagChipKey(
                                         e,
                                         `edit:${editingTask.id}`,
-                                        editingTask.value,
+                                        inputValue,
                                         editingTask.tags,
                                         ({ value, tags }) => {
                                           timeChipUndoRef.current = null;
                                           durationChipUndoRef.current = null;
-                                          setEditingTask((cur) => {
-                                            if (!cur) return cur;
-                                            const next = { ...cur, value, tags };
-                                            editingTaskRef.current = next;
-                                            return next;
-                                          });
+                                          patchEditingValue(value, { tags });
                                         },
                                       )
                                     ) {
@@ -3352,15 +3399,8 @@ export function WeeklyStrategyBoard() {
                                     if (
                                       handleTaskLinkKey(
                                         e,
-                                        editingTask.value,
-                                        (value) => {
-                                          setEditingTask((cur) => {
-                                            if (!cur) return cur;
-                                            const next = { ...cur, value };
-                                            editingTaskRef.current = next;
-                                            return next;
-                                          });
-                                        },
+                                        inputValue,
+                                        (value) => patchEditingValue(value),
                                         () => {
                                           suppressEditBlurRef.current = true;
                                         },
@@ -3529,38 +3569,22 @@ export function WeeklyStrategyBoard() {
                                   />
                                 </span>
                               )}
-                              <Input
+                              <BoardLocalInput
                                 autoFocus
                                 value={editingTask.value}
-                                onChange={(e) => {
-                                  const value = e.target.value;
-                                  tagChipUndoRef.current = null;
-                                  timeChipUndoRef.current = null;
-                                  durationChipUndoRef.current = null;
-                                  setSelectedTagIndex(null);
-                                  setEditingTask((cur) => {
-                                    if (!cur) return cur;
-                                    const next = { ...cur, value };
-                                    editingTaskRef.current = next;
-                                    return next;
-                                  });
-                                }}
+                                onLiveValue={onEditingLiveValue}
                                 onKeyDown={(e) => {
+                                  const inputValue = e.currentTarget.value;
                                   if (
                                     handleTimeChipKey(e, {
                                       key: `edit:${editingTask.id}`,
-                                      value: editingTask.value,
+                                      value: inputValue,
                                       time: editingTask.time,
                                       undoRef: timeChipUndoRef,
                                       onChange: ({ value, time }) => {
                                         tagChipUndoRef.current = null;
                                         durationChipUndoRef.current = null;
-                                        setEditingTask((cur) => {
-                                          if (!cur) return cur;
-                                          const next = { ...cur, value, time };
-                                          editingTaskRef.current = next;
-                                          return next;
-                                        });
+                                        patchEditingValue(value, { time });
                                       },
                                     })
                                   ) {
@@ -3569,7 +3593,7 @@ export function WeeklyStrategyBoard() {
                                   if (
                                     handleDurationChipKey(e, {
                                       key: `edit:${editingTask.id}`,
-                                      value: editingTask.value,
+                                      value: inputValue,
                                       estimateMinutes:
                                         editingTask.estimateMinutes,
                                       undoRef: durationChipUndoRef,
@@ -3581,8 +3605,9 @@ export function WeeklyStrategyBoard() {
                                         timeChipUndoRef.current = null;
                                         const cur = editingTaskRef.current;
                                         if (!cur) return;
+                                        patchEditingValue(value);
                                         applyEditingDuration(
-                                          { ...cur, value },
+                                          cur,
                                           estimateMinutes,
                                         );
                                       },
@@ -3594,17 +3619,12 @@ export function WeeklyStrategyBoard() {
                                     applyEditTagChipKey(
                                       e,
                                       `edit:${editingTask.id}`,
-                                      editingTask.value,
+                                      inputValue,
                                       editingTask.tags,
                                       ({ value, tags }) => {
                                         timeChipUndoRef.current = null;
                                         durationChipUndoRef.current = null;
-                                        setEditingTask((cur) => {
-                                          if (!cur) return cur;
-                                          const next = { ...cur, value, tags };
-                                          editingTaskRef.current = next;
-                                          return next;
-                                        });
+                                        patchEditingValue(value, { tags });
                                       },
                                     )
                                   ) {
@@ -3613,15 +3633,8 @@ export function WeeklyStrategyBoard() {
                                   if (
                                     handleTaskLinkKey(
                                       e,
-                                      editingTask.value,
-                                      (value) => {
-                                        setEditingTask((cur) => {
-                                          if (!cur) return cur;
-                                          const next = { ...cur, value };
-                                          editingTaskRef.current = next;
-                                          return next;
-                                        });
-                                      },
+                                      inputValue,
+                                      (value) => patchEditingValue(value),
                                       () => {
                                         suppressEditBlurRef.current = true;
                                       },
@@ -3774,25 +3787,24 @@ export function WeeklyStrategyBoard() {
                       />
                     </span>
                   )}
-                  <Input
+                  <BoardLocalInput
                     value={drafts[day.key]}
-                    onChange={(e) => {
-                      tagChipUndoRef.current = null;
-                      timeChipUndoRef.current = null;
-                      durationChipUndoRef.current = null;
-                      setSelectedTagIndex(null);
-                      setDrafts((d) => ({ ...d, [day.key]: e.target.value }));
-                    }}
+                    onLiveValue={(value) => onDraftLiveValue(day.key, value)}
                     onKeyDown={(e) => {
+                      const inputValue = e.currentTarget.value;
                       if (
                         handleTimeChipKey(e, {
                           key: `draft:${day.key}`,
-                          value: drafts[day.key],
+                          value: inputValue,
                           time: draftTimes[day.key],
                           undoRef: timeChipUndoRef,
                           onChange: ({ value, time }) => {
                             tagChipUndoRef.current = null;
                             durationChipUndoRef.current = null;
+                            draftsLiveRef.current = {
+                              ...draftsLiveRef.current,
+                              [day.key]: value,
+                            };
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftTimes((d) => ({ ...d, [day.key]: time }));
                           },
@@ -3803,12 +3815,16 @@ export function WeeklyStrategyBoard() {
                       if (
                         handleDurationChipKey(e, {
                           key: `draft:${day.key}`,
-                          value: drafts[day.key],
+                          value: inputValue,
                           estimateMinutes: draftEstimates[day.key],
                           undoRef: durationChipUndoRef,
                           onChange: ({ value, estimateMinutes }) => {
                             tagChipUndoRef.current = null;
                             timeChipUndoRef.current = null;
+                            draftsLiveRef.current = {
+                              ...draftsLiveRef.current,
+                              [day.key]: value,
+                            };
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftEstimates((d) => ({
                               ...d,
@@ -3823,11 +3839,15 @@ export function WeeklyStrategyBoard() {
                         applyEditTagChipKey(
                           e,
                           `draft:${day.key}`,
-                          drafts[day.key],
+                          inputValue,
                           draftTags[day.key],
                           ({ value, tags }) => {
                             timeChipUndoRef.current = null;
                             durationChipUndoRef.current = null;
+                            draftsLiveRef.current = {
+                              ...draftsLiveRef.current,
+                              [day.key]: value,
+                            };
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftTags((d) => ({ ...d, [day.key]: tags }));
                           },
@@ -3836,9 +3856,13 @@ export function WeeklyStrategyBoard() {
                         return;
                       }
                       if (
-                        handleTaskLinkKey(e, drafts[day.key], (value) =>
-                          setDrafts((d) => ({ ...d, [day.key]: value })),
-                        )
+                        handleTaskLinkKey(e, inputValue, (value) => {
+                          draftsLiveRef.current = {
+                            ...draftsLiveRef.current,
+                            [day.key]: value,
+                          };
+                          setDrafts((d) => ({ ...d, [day.key]: value }));
+                        })
                       ) {
                         return;
                       }
@@ -3870,15 +3894,18 @@ export function WeeklyStrategyBoard() {
                         );
                         if (!label) return;
                         const chunk = `(${label})`;
-                        setDrafts((d) => {
-                          const current = d[day.key].trim();
-                          return {
-                            ...d,
-                            [day.key]: current
-                              ? `${current} ${chunk}`
-                              : chunk,
-                          };
-                        });
+                        const current = draftsLiveRef.current[day.key].trim();
+                        const nextText = current
+                          ? `${current} ${chunk}`
+                          : chunk;
+                        draftsLiveRef.current = {
+                          ...draftsLiveRef.current,
+                          [day.key]: nextText,
+                        };
+                        setDrafts((d) => ({
+                          ...d,
+                          [day.key]: nextText,
+                        }));
                         setDraftTimes((d) => ({ ...d, [day.key]: null }));
                         timeChipUndoRef.current = null;
                       }}
@@ -3901,15 +3928,18 @@ export function WeeklyStrategyBoard() {
                         const minutes = draftEstimates[day.key];
                         if (!minutes) return;
                         const chunk = `[${formatDuration(minutes)}]`;
-                        setDrafts((d) => {
-                          const current = d[day.key].trim();
-                          return {
-                            ...d,
-                            [day.key]: current
-                              ? `${current} ${chunk}`
-                              : chunk,
-                          };
-                        });
+                        const current = draftsLiveRef.current[day.key].trim();
+                        const nextText = current
+                          ? `${current} ${chunk}`
+                          : chunk;
+                        draftsLiveRef.current = {
+                          ...draftsLiveRef.current,
+                          [day.key]: nextText,
+                        };
+                        setDrafts((d) => ({
+                          ...d,
+                          [day.key]: nextText,
+                        }));
                         setDraftEstimates((d) => ({ ...d, [day.key]: null }));
                         durationChipUndoRef.current = null;
                       }}
