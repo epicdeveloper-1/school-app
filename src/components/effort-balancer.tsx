@@ -201,7 +201,12 @@ export function EffortBalancer({
   );
   const [dragging, setDragging] = useState(false);
   const [calendarEvents, setCalendarEvents] = useState<DueEvent[]>([]);
+  const [calendarRefreshBusy, setCalendarRefreshBusy] = useState(false);
+  const [calendarRefreshNote, setCalendarRefreshNote] = useState<string | null>(
+    null,
+  );
   const [viewportW, setViewportW] = useState(640);
+  const curvesUndoRef = useRef<SubjectEffortCurve[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -212,6 +217,44 @@ export function EffortBalancer({
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if (e.key !== "z" && e.key !== "Z") return;
+      if (!curvesUndoRef.current) return;
+
+      const target = e.target;
+      if (target instanceof HTMLTextAreaElement) return;
+      if (target instanceof HTMLInputElement) {
+        const type = target.type;
+        if (
+          type === "text" ||
+          type === "search" ||
+          type === "url" ||
+          type === "email" ||
+          type === "password" ||
+          type === ""
+        ) {
+          return;
+        }
+      } else if (
+        target instanceof HTMLElement &&
+        target.isContentEditable
+      ) {
+        return;
+      }
+
+      const previous = curvesUndoRef.current;
+      curvesUndoRef.current = null;
+      onChange({ effortCurves: previous });
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onChange]);
 
   useEffect(() => {
     const el = chartScrollRef.current;
@@ -495,6 +538,14 @@ export function EffortBalancer({
   }
 
   function resetCurves() {
+    if (
+      !confirm(
+        "Reset all effort curves to flat defaults? You can undo with Ctrl+Z right after.",
+      )
+    ) {
+      return;
+    }
+    curvesUndoRef.current = structuredClone(curves);
     onChange({ effortCurves: seedEffortCurves(plan) });
   }
 
@@ -502,10 +553,28 @@ export function EffortBalancer({
     onChange({ effortCurves: syncEffortCurves(plan) });
   }
 
-  function refreshFromCalendar() {
-    onChange({
-      dayAvailability: applyCalendarAvailability(plan, calendarEvents),
-    });
+  async function refreshFromCalendar() {
+    if (calendarRefreshBusy) return;
+    setCalendarRefreshBusy(true);
+    setCalendarRefreshNote(null);
+    try {
+      const events = await listDueEvents();
+      setCalendarEvents(events);
+      const next = applyCalendarAvailability(plan, events);
+      onChange({ dayAvailability: next });
+      const updated = Object.keys(next).filter(
+        (date) => next[date]?.source === "calendar",
+      ).length;
+      setCalendarRefreshNote(
+        events.length === 0
+          ? "No calendar events found."
+          : `Applied calendar to ${updated} day${updated === 1 ? "" : "s"}.`,
+      );
+    } catch {
+      setCalendarRefreshNote("Couldn’t refresh from calendar.");
+    } finally {
+      setCalendarRefreshBusy(false);
+    }
   }
 
   const storedDay = selectedDate
@@ -628,10 +697,18 @@ export function EffortBalancer({
             <button
               type="button"
               className={btnGhostClass}
-              onClick={refreshFromCalendar}
+              disabled={calendarRefreshBusy}
+              onClick={() => void refreshFromCalendar()}
             >
-              Refresh from calendar
+              {calendarRefreshBusy
+                ? "Refreshing…"
+                : "Refresh from calendar"}
             </button>
+            {calendarRefreshNote && (
+              <span className="text-xs text-muted-foreground">
+                {calendarRefreshNote}
+              </span>
+            )}
           </div>
 
           <div
