@@ -960,7 +960,7 @@ export function DueCalendar() {
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                   on
                     ? "text-ink"
-                    : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
+                    : "border-border/70 bg-card/50 text-muted-foreground hover:bg-card hover:text-ink"
                 }`}
                 style={
                   on
@@ -1082,7 +1082,7 @@ export function DueCalendar() {
                               className={`flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                                 active
                                   ? "border-seafoam/60 bg-seafoam/10"
-                                  : "border-transparent bg-muted/40 hover:border-seafoam/40 hover:bg-card/80"
+                                  : "border-transparent bg-card/40 hover:border-seafoam/40 hover:bg-card/80"
                               }`}
                             >
                               <span
@@ -1156,7 +1156,7 @@ export function DueCalendar() {
               return (
                 <div
                   key={week[0]?.date ?? weekIndex}
-                  className="rounded-xl border border-border/40 bg-muted/40"
+                  className="rounded-xl border border-border/40 bg-card/40"
                 >
                   <div className="grid grid-cols-7 gap-px">
                     {week.map((cell) => {
@@ -1505,7 +1505,7 @@ export function DueCalendar() {
                   />
                 </label>
 
-                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-card/50 p-3">
                   <label className="flex items-center gap-2 text-sm font-medium text-ink">
                     <input
                       type="checkbox"
@@ -1791,7 +1791,7 @@ export function DueCalendar() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-card/50 p-3">
                   <label className="flex items-center gap-2 text-sm font-medium text-ink">
                     <input
                       type="checkbox"
@@ -1814,7 +1814,7 @@ export function DueCalendar() {
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-card/50 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="text-sm font-medium text-ink">Board boxes</p>
                     <Button

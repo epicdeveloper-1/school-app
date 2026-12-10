@@ -359,7 +359,7 @@ export function TagSettingsPanel() {
         ))}
       </ul>
 
-      <div className="overflow-hidden rounded-xl border border-dashed border-border/80 bg-muted/50">
+      <div className="overflow-hidden rounded-xl border border-dashed border-border/80 bg-card/50">
         <button
           type="button"
           onClick={() => setAddingOpen((v) => !v)}

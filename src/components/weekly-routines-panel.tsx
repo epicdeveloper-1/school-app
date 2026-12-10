@@ -420,7 +420,7 @@ export function WeeklyRoutinesPanel() {
 
   function renderDraftRow(day: DayKey) {
     return (
-      <li className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-seafoam/40 bg-muted/50 px-3 py-2">
+      <li className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-seafoam/40 bg-card/50 px-3 py-2">
         <label className="min-w-[12rem] flex-1 text-sm">
           <span className="mb-1 block text-xs text-muted-foreground">Task</span>
           <Input

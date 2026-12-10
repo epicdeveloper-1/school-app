@@ -1862,7 +1862,7 @@ export function StudyPlannerPanel() {
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                             !editingSubject.tagId
                               ? "border-ink/30 bg-ink/5 text-ink"
-                              : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
+                              : "border-border/70 bg-card/50 text-muted-foreground hover:bg-card hover:text-ink"
                           }`}
                         >
                           None
@@ -1895,7 +1895,7 @@ export function StudyPlannerPanel() {
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                                 on
                                   ? "text-ink"
-                                  : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
+                                  : "border-border/70 bg-card/50 text-muted-foreground hover:bg-card hover:text-ink"
                               }`}
                               style={
                                 on
@@ -2475,7 +2475,7 @@ export function StudyPlannerPanel() {
                         className={`rounded-lg border p-4 ${
                           day.sessions.length
                             ? "border-border/70 bg-background/80"
-                            : "border-dashed border-border/50 bg-muted/40"
+                            : "border-dashed border-border/50 bg-card/40"
                         }`}
                       >
                         <button
@@ -2563,7 +2563,7 @@ export function StudyPlannerPanel() {
                                   ? "border-ink/40 bg-background shadow-sm"
                                   : cell.sessions.length
                                     ? "border-border/70 bg-background/80"
-                                    : "border-dashed border-border/50 bg-muted/40 text-muted-foreground"
+                                    : "border-dashed border-border/50 bg-card/40 text-muted-foreground"
                               }`}
                             >
                               <strong className="block text-ink">
