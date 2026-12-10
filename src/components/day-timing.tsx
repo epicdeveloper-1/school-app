@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { TaskItem } from "@/lib/week-plan";
 import {
   computeDayTimingStats,
+  type DayTimingTask,
   estClockHhmm,
   formatClockTime,
   formatDuration,
@@ -15,7 +15,7 @@ import {
 } from "@/lib/task-time";
 
 type DayTimingProps = {
-  tasks: TaskItem[];
+  tasks: DayTimingTask[];
   fixedStart?: string;
   breakMinutes?: number;
   onFixedStartChange: (value: string | undefined) => void;
@@ -274,6 +274,7 @@ type EstimateInputProps = {
   minutes?: number;
   onChange: (minutes: number | undefined) => void;
   dimmed?: boolean;
+  readOnly?: boolean;
 };
 
 /** Compact duration field on a box (`45m`, `1h 30m`). */
@@ -281,6 +282,7 @@ export function TaskEstimateInput({
   minutes,
   onChange,
   dimmed,
+  readOnly,
 }: EstimateInputProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -304,6 +306,20 @@ export function TaskEstimateInput({
 
   function cancel() {
     setEditing(false);
+  }
+
+  if (readOnly) {
+    if (!minutes || minutes <= 0) return null;
+    return (
+      <span
+        className={`shrink-0 px-1.5 py-0.5 text-xs tabular-nums ${
+          dimmed ? "text-muted-foreground" : "text-muted-foreground"
+        }`}
+        aria-label={`Estimated time ${formatDuration(minutes)}`}
+      >
+        {formatDuration(minutes)}
+      </span>
+    );
   }
 
   if (editing) {

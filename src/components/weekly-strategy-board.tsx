@@ -79,7 +79,12 @@ import {
   parseTaskLinks,
   visibleTaskText,
 } from "@/lib/task-links";
-import { normalizeSubBoxMap, type SubBox } from "@/lib/sub-boxes";
+import {
+  normalizeSubBoxMap,
+  subBoxEstimateSum,
+  subBoxRemainingEstimateSum,
+  type SubBox,
+} from "@/lib/sub-boxes";
 import {
   detachBoardDuration,
   detachBoardTime,
@@ -87,6 +92,7 @@ import {
   formatTimeRange,
   parseClockTime,
   type BoardTimeRange,
+  type DayTimingTask,
 } from "@/lib/task-time";
 import {
   BOARD_EDIT_KEY,
@@ -868,6 +874,7 @@ export function WeeklyStrategyBoard() {
   editingTaskRef.current = editingTask;
   const suppressEditBlurRef = useRef(false);
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
+  const [selectedTagIndex, setSelectedTagIndex] = useState<number | null>(null);
   const timeChipUndoRef = useRef<TimeChipUndoState | null>(null);
   const durationChipUndoRef = useRef<DurationChipUndoState | null>(null);
   const [moveDay, setMoveDay] = useState<DayKey | null>(null);
@@ -1354,6 +1361,7 @@ export function WeeklyStrategyBoard() {
         : {}),
     };
     editingTaskRef.current = next;
+    setSelectedTagIndex(null);
     setEditingTask(next);
   }
 
@@ -1374,6 +1382,7 @@ export function WeeklyStrategyBoard() {
         estimateMinutes && estimateMinutes > 0 ? estimateMinutes : null,
     };
     editingTaskRef.current = next;
+    setSelectedTagIndex(null);
     setEditingTask(next);
   }
 
@@ -1395,7 +1404,7 @@ export function WeeklyStrategyBoard() {
     if (!text && tags.length === 0 && !time && !estimateMinutes) return;
 
     if (cur.source === "routine" && cur.todoId) {
-      const existing = recurringTodos.find((t) => t.id === cur.todoId);
+      const existing = peekRecurringTodos().find((t) => t.id === cur.todoId);
       void saveRecurringTodo({
         id: cur.todoId,
         text: text || "Untitled",
@@ -1413,6 +1422,10 @@ export function WeeklyStrategyBoard() {
     if (!plan) return;
     const writeWeek = cur.sourceWeekOf ?? plan.weekOf;
     const writeDay = cur.sourceDay ?? cur.day;
+    const rowSubs =
+      peekPlan(writeWeek)?.subboxes?.[cur.id] ??
+      (writeWeek === weekOf ? plan?.subboxes?.[cur.id] : undefined) ??
+      [];
     patchWeekPlan(writeWeek, (prev) => ({
       ...prev,
       days: {
@@ -1433,10 +1446,12 @@ export function WeeklyStrategyBoard() {
             delete next.startTime;
             delete next.endTime;
           }
-          if (estimateMinutes && estimateMinutes > 0) {
-            next.estimateMinutes = estimateMinutes;
-          } else {
-            delete next.estimateMinutes;
+          if (rowSubs.length === 0) {
+            if (estimateMinutes && estimateMinutes > 0) {
+              next.estimateMinutes = estimateMinutes;
+            } else {
+              delete next.estimateMinutes;
+            }
           }
           return next;
         }),
@@ -1444,8 +1459,27 @@ export function WeeklyStrategyBoard() {
     }));
   }
 
+  function applyEditTagChipKey(
+    e: React.KeyboardEvent<HTMLInputElement>,
+    editKey: string,
+    value: string,
+    tags: BoxTag[],
+    onApply: (next: { value: string; tags: BoxTag[] }) => void,
+  ): boolean {
+    return handleTagChipKey(e, {
+      key: editKey,
+      value,
+      tags,
+      undoRef: tagChipUndoRef,
+      onChange: onApply,
+      selectedTagIndex,
+      onSelectTag: setSelectedTagIndex,
+    });
+  }
+
   function cancelEditTask() {
     editingTaskRef.current = null;
+    setSelectedTagIndex(null);
     setEditingTask(null);
   }
 
@@ -1663,7 +1697,9 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = recurringTodos.find((todo) => todo.id === row.item.todoId);
+      const existing = peekRecurringTodos().find(
+        (todo) => todo.id === row.item.todoId,
+      );
       if (!existing) return;
       void saveRecurringTodo({
         id: existing.id,
@@ -1816,6 +1852,30 @@ export function WeeklyStrategyBoard() {
     return [];
   };
 
+  const today = todayDateString();
+  const todayWeek = formatWeekOf(
+    startOfWeek(new Date(`${today}T12:00:00`)),
+  );
+  const todayDay = dayKeyForDate(today);
+
+  function isRowCarriedAwayFromDay(
+    targetWeekOf: string,
+    dayKey: DayKey,
+    row: DayBoardRow,
+  ): boolean {
+    if (!plan) return false;
+    const todayPlan = todayWeek === weekOf ? plan : planForWeek(todayWeek);
+    const carried = todayPlan.carriedBoxes?.[todayDay] ?? [];
+    const id = boardRowId(row);
+    return carried.some(
+      (ref) =>
+        ref.sourceWeekOf === targetWeekOf &&
+        ref.sourceDay === dayKey &&
+        ref.kind === row.kind &&
+        ref.id === id,
+    );
+  }
+
   const visibleDayTasksForWeek = (
     targetWeekOf: string,
     weekPlan: WeekPlan,
@@ -1884,11 +1944,15 @@ export function WeeklyStrategyBoard() {
     targetWeekOf: string,
     weekPlan: WeekPlan,
     dayKey: DayKey,
-  ): DayBoardRow[] =>
-    applyDayBoxOrder(
+  ): DayBoardRow[] => {
+    const rows = applyDayBoxOrder(
       defaultDayRowsForWeek(targetWeekOf, weekPlan, dayKey),
       weekPlan.dayBoxOrder?.[dayKey],
     );
+    return rows.filter(
+      (row) => !isRowCarriedAwayFromDay(targetWeekOf, dayKey, row),
+    );
+  };
 
   const resolveCarriedRows = (dayKey: DayKey): DayBoardRow[] => {
     const refs = plan.carriedBoxes?.[dayKey] ?? [];
@@ -1945,7 +2009,33 @@ export function WeeklyStrategyBoard() {
     0,
   );
 
-  const today = todayDateString();
+  function sameCarry(
+    ref: CarriedBoxRef,
+    row: DayBoardRow,
+    sourceWeekOf: string,
+    sourceDay: DayKey,
+  ) {
+    return (
+      ref.kind === row.kind &&
+      ref.id === boardRowId(row) &&
+      ref.sourceWeekOf === sourceWeekOf &&
+      ref.sourceDay === sourceDay
+    );
+  }
+
+  function isMissedBoxCarriedToToday(entry: {
+    weekOf: string;
+    day: DayKey;
+    row: DayBoardRow;
+  }): boolean {
+    if (!plan) return false;
+    const todayPlan = todayWeek === weekOf ? plan : planForWeek(todayWeek);
+    const carried = todayPlan.carriedBoxes?.[todayDay] ?? [];
+    return carried.some((ref) =>
+      sameCarry(ref, entry.row, entry.weekOf, entry.day),
+    );
+  }
+
   const latestMissedWeek = formatWeekOf(
     startOfWeek(new Date(`${today}T12:00:00`)),
   );
@@ -1971,6 +2061,15 @@ export function WeeklyStrategyBoard() {
       if (date >= today) continue;
       for (const row of sortedDayRowsForWeek(scanWeek, weekPlan, day.key)) {
         if (row.kind === "reminder") continue;
+        if (
+          isMissedBoxCarriedToToday({
+            weekOf: scanWeek,
+            day: day.key,
+            row,
+          })
+        ) {
+          continue;
+        }
         if (rowSortKey(row, weekCs).done || isOptionalBoardRow(row, weekCs))
           continue;
         // CS checklist items are shared across weeks — only list once.
@@ -2028,23 +2127,6 @@ export function WeeklyStrategyBoard() {
     }
   }
 
-  const todayWeek = formatWeekOf(startOfWeek(new Date(`${today}T12:00:00`)));
-  const todayDay = dayKeyForDate(today);
-
-  function sameCarry(
-    ref: CarriedBoxRef,
-    row: DayBoardRow,
-    sourceWeekOf: string,
-    sourceDay: DayKey,
-  ) {
-    return (
-      ref.kind === row.kind &&
-      ref.id === boardRowId(row) &&
-      ref.sourceWeekOf === sourceWeekOf &&
-      ref.sourceDay === sourceDay
-    );
-  }
-
   function missedBoxOnToday(entry: {
     weekOf: string;
     day: DayKey;
@@ -2063,19 +2145,6 @@ export function WeeklyStrategyBoard() {
     }
     return defaultDayRowsForWeek(todayWeek, todayPlan, todayDay).some(
       (row) => row.kind === entry.row.kind && boardRowId(row) === id,
-    );
-  }
-
-  function isMissedBoxCarriedToToday(entry: {
-    weekOf: string;
-    day: DayKey;
-    row: DayBoardRow;
-  }): boolean {
-    if (!plan) return false;
-    const todayPlan = todayWeek === weekOf ? plan : planForWeek(todayWeek);
-    const carried = todayPlan.carriedBoxes?.[todayDay] ?? [];
-    return carried.some((ref) =>
-      sameCarry(ref, entry.row, entry.weekOf, entry.day),
     );
   }
 
@@ -2164,6 +2233,10 @@ export function WeeklyStrategyBoard() {
     explicitWeek?: string,
   ): number | undefined {
     if (!plan) return undefined;
+    const subs = subboxesFor(row, explicitWeek);
+    if (subs.length > 0) {
+      return subBoxEstimateSum(subs);
+    }
     if (row.kind === "task") return row.item.estimateMinutes;
     const boxId =
       row.kind === "cs"
@@ -2187,6 +2260,7 @@ export function WeeklyStrategyBoard() {
     minutes: number | undefined,
     explicitWeek?: string,
   ) {
+    if (subboxesFor(row, explicitWeek).length > 0) return;
     const writeWeek = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
     const writeDay = row.carry?.sourceDay ?? day;
     if (row.kind === "task") {
@@ -2297,7 +2371,9 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = recurringTodos.find((todo) => todo.id === row.item.todoId);
+      const existing = peekRecurringTodos().find(
+        (todo) => todo.id === row.item.todoId,
+      );
       if (!existing) return;
       void saveRecurringTodo({
         id: existing.id,
@@ -2337,7 +2413,7 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = recurringTodos.find(
+      const existing = peekRecurringTodos().find(
         (todo) => todo.id === row.item.todoId,
       );
       if (!existing) return;
@@ -2387,6 +2463,15 @@ export function WeeklyStrategyBoard() {
   }
 
   function toggleBoardRow(day: DayKey, row: DayBoardRow) {
+    const rowDone = rowSortKey(row, csWeek).done;
+    const subs = subboxesFor(row);
+    if (!rowDone && subs.some((sub) => !sub.done)) {
+      setRowSubboxes(
+        row,
+        day,
+        subs.map((sub) => ({ ...sub, done: true })),
+      );
+    }
     switch (row.kind) {
       case "event":
         void toggleEventBox(row.item.id);
@@ -2678,12 +2763,24 @@ export function WeeklyStrategyBoard() {
           {DAYS.map((day) => {
             const dayRows = sortedDayRows(day.key);
             const meta = plan.dayMeta?.[day.key];
-            const timingTasks: TaskItem[] = dayRows.map((row) => ({
-              id: boardRowId(row),
-              text: boardRowLabel(row),
-              done: rowSortKey(row, csWeek).done,
-              estimateMinutes: estimateMinutesFor(row),
-            }));
+            const timingTasks: DayTimingTask[] = dayRows.map((row) => {
+              const subs = subboxesFor(row);
+              if (subs.length > 0) {
+                return {
+                  id: boardRowId(row),
+                  text: boardRowLabel(row),
+                  done: subs.every((sub) => sub.done),
+                  estimateMinutes: subBoxEstimateSum(subs),
+                  remainingEstimateMinutes: subBoxRemainingEstimateSum(subs),
+                };
+              }
+              return {
+                id: boardRowId(row),
+                text: boardRowLabel(row),
+                done: rowSortKey(row, csWeek).done,
+                estimateMinutes: estimateMinutesFor(row),
+              };
+            });
             const isMoving = moveDay === day.key;
             const collapseCompleted = completedDisplay === "collapse";
             const completedRows = collapseCompleted
@@ -2833,8 +2930,14 @@ export function WeeklyStrategyBoard() {
                           ) : null,
                       };
                       const subs = subboxesFor(row);
-                      const subOpen = openSubs[rowId] === true;
-                      const subLeading = (
+                      const subsAllDone =
+                        subs.length > 0 && subs.every((sub) => sub.done);
+                      const showSubs = subs.length > 0 && !subsAllDone;
+                      const subOpen =
+                        showSubs &&
+                        (subs.some((sub) => !sub.done) ||
+                          openSubs[rowId] === true);
+                      const subLeading = showSubs ? (
                         <SubBoxToggle
                           count={subs.length}
                           open={subOpen}
@@ -2845,9 +2948,9 @@ export function WeeklyStrategyBoard() {
                             }))
                           }
                         />
-                      );
+                      ) : null;
                       const subFooter =
-                        subOpen && subs.length > 0 ? (
+                        showSubs && subOpen ? (
                           <div className="mt-1 ml-7 border-l border-seafoam/40 pl-2.5">
                             <SubBoxList
                               listKey={rowId}
@@ -2870,6 +2973,7 @@ export function WeeklyStrategyBoard() {
                             />
                           </div>
                         ) : null;
+                      const parentEstimateReadOnly = subs.length > 0;
                       const rowShellWithSubs = {
                         ...rowShell,
                         leading: subLeading,
@@ -2892,12 +2996,8 @@ export function WeeklyStrategyBoard() {
                               className="mt-0.5"
                               aria-label={`Mark ${item.text} complete`}
                             />
-                            <Link
-                              href={calendarHrefForEvent(
-                                item.sourceEventId,
-                                item.instanceDate,
-                              )}
-                              className={`min-w-0 flex-1 text-sm leading-snug outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 ${
+                            <span
+                              className={`min-w-0 flex-1 text-sm leading-snug ${
                                 item.done ? "line-through" : ""
                               }`}
                             >
@@ -2919,12 +3019,25 @@ export function WeeklyStrategyBoard() {
                                     ({timeNote})
                                   </span>
                                 ) : null}
+                                <Link
+                                  href={calendarHrefForEvent(
+                                    item.sourceEventId,
+                                    item.instanceDate,
+                                  )}
+                                  className="ml-1.5 inline-flex shrink-0 align-middle text-seafoam no-underline hover:opacity-80"
+                                  aria-label="Open in calendar"
+                                  title="Open in calendar"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <ExternalLink className="size-3.5" />
+                                </Link>
                                 {carryFromNote(row)}
                               </span>
-                            </Link>
+                            </span>
                             <TaskEstimateInput
                               minutes={estimateMinutesFor(row)}
                               dimmed={item.done}
+                              readOnly={parentEstimateReadOnly}
                               onChange={(minutes) =>
                                 setRowEstimate(row, day.key, minutes)
                               }
@@ -2996,6 +3109,7 @@ export function WeeklyStrategyBoard() {
                             <TaskEstimateInput
                               minutes={estimateMinutesFor(row)}
                               dimmed={item.done}
+                              readOnly={parentEstimateReadOnly}
                               onChange={(minutes) =>
                                 setRowEstimate(row, day.key, minutes)
                               }
@@ -3049,6 +3163,7 @@ export function WeeklyStrategyBoard() {
                             <TaskEstimateInput
                               minutes={estimateMinutesFor(row)}
                               dimmed={item.done}
+                              readOnly={parentEstimateReadOnly}
                               onChange={(minutes) =>
                                 setRowEstimate(row, day.key, minutes)
                               }
@@ -3116,6 +3231,7 @@ export function WeeklyStrategyBoard() {
                             <TaskEstimateInput
                               minutes={estimateMinutesFor(row)}
                               dimmed={item.done}
+                              readOnly={parentEstimateReadOnly}
                               onChange={(minutes) =>
                                 setRowEstimate(row, day.key, minutes)
                               }
@@ -3142,7 +3258,6 @@ export function WeeklyStrategyBoard() {
                           item.startTime != null
                             ? formatTimeRange(item.startTime, item.endTime)
                             : null;
-                        const editable = item.tags.includes("optional");
                         const isEditing =
                           editingTask?.day === day.key &&
                           editingTask.id === item.id &&
@@ -3169,6 +3284,12 @@ export function WeeklyStrategyBoard() {
                                     <TaskTagPrefixes
                                       tags={editingTask.tags}
                                       separator={false}
+                                      selectedTagIndex={selectedTagIndex}
+                                      onTagClick={(_id, index) =>
+                                        setSelectedTagIndex((cur) =>
+                                          cur === index ? null : index,
+                                        )
+                                      }
                                     />
                                   </span>
                                 )}
@@ -3180,6 +3301,7 @@ export function WeeklyStrategyBoard() {
                                     tagChipUndoRef.current = null;
                                     timeChipUndoRef.current = null;
                                     durationChipUndoRef.current = null;
+                                    setSelectedTagIndex(null);
                                     setEditingTask((cur) => {
                                       if (!cur) return cur;
                                       const next = { ...cur, value };
@@ -3233,12 +3355,12 @@ export function WeeklyStrategyBoard() {
                                       return;
                                     }
                                     if (
-                                      handleTagChipKey(e, {
-                                        key: `edit:${editingTask.id}`,
-                                        value: editingTask.value,
-                                        tags: editingTask.tags,
-                                        undoRef: tagChipUndoRef,
-                                        onChange: ({ value, tags }) => {
+                                      applyEditTagChipKey(
+                                        e,
+                                        `edit:${editingTask.id}`,
+                                        editingTask.value,
+                                        editingTask.tags,
+                                        ({ value, tags }) => {
                                           timeChipUndoRef.current = null;
                                           durationChipUndoRef.current = null;
                                           setEditingTask((cur) => {
@@ -3248,7 +3370,7 @@ export function WeeklyStrategyBoard() {
                                             return next;
                                           });
                                         },
-                                      })
+                                      )
                                     ) {
                                       return;
                                     }
@@ -3304,6 +3426,7 @@ export function WeeklyStrategyBoard() {
                                     tagChipUndoRef.current = null;
                                     timeChipUndoRef.current = null;
                                     durationChipUndoRef.current = null;
+                                    setSelectedTagIndex(null);
                                     setEditingTags(tags);
                                   }}
                                 />
@@ -3317,7 +3440,7 @@ export function WeeklyStrategyBoard() {
                                   Cancel
                                 </Button>
                               </div>
-                            ) : editable ? (
+                            ) : (
                               <div
                                 tabIndex={0}
                                 onClick={(event) => {
@@ -3365,27 +3488,6 @@ export function WeeklyStrategyBoard() {
                                 {timeSubtitle}
                                 {carryFromNote(row)}
                               </div>
-                            ) : (
-                              <span
-                                className={`min-w-0 flex-1 text-sm leading-snug ${
-                                  item.done ? "line-through" : ""
-                                }`}
-                              >
-                                <TaskTagPrefixes
-                                  tags={item.tags}
-                                  dimmed={item.done}
-                                  separator={Boolean(item.text)}
-                                />
-                                <BoxText
-                                  text={item.text}
-                                  dimmed={item.done}
-                                  onChange={(text) =>
-                                    setOwnedBoxText(day.key, row, text)
-                                  }
-                                />
-                                {timeSubtitle}
-                                {carryFromNote(row)}
-                              </span>
                             )}
                             <TaskEstimateInput
                               minutes={
@@ -3394,6 +3496,7 @@ export function WeeklyStrategyBoard() {
                                   : estimateMinutesFor(row)
                               }
                               dimmed={item.done}
+                              readOnly={parentEstimateReadOnly}
                               onChange={(minutes) => {
                                 if (isEditing) {
                                   const cur = editingTaskRef.current;
@@ -3442,6 +3545,12 @@ export function WeeklyStrategyBoard() {
                                   <TaskTagPrefixes
                                     tags={editingTask.tags}
                                     separator={false}
+                                    selectedTagIndex={selectedTagIndex}
+                                    onTagClick={(_id, index) =>
+                                      setSelectedTagIndex((cur) =>
+                                        cur === index ? null : index,
+                                      )
+                                    }
                                   />
                                 </span>
                               )}
@@ -3453,6 +3562,7 @@ export function WeeklyStrategyBoard() {
                                   tagChipUndoRef.current = null;
                                   timeChipUndoRef.current = null;
                                   durationChipUndoRef.current = null;
+                                  setSelectedTagIndex(null);
                                   setEditingTask((cur) => {
                                     if (!cur) return cur;
                                     const next = { ...cur, value };
@@ -3506,12 +3616,12 @@ export function WeeklyStrategyBoard() {
                                     return;
                                   }
                                   if (
-                                    handleTagChipKey(e, {
-                                      key: `edit:${editingTask.id}`,
-                                      value: editingTask.value,
-                                      tags: editingTask.tags,
-                                      undoRef: tagChipUndoRef,
-                                      onChange: ({ value, tags }) => {
+                                    applyEditTagChipKey(
+                                      e,
+                                      `edit:${editingTask.id}`,
+                                      editingTask.value,
+                                      editingTask.tags,
+                                      ({ value, tags }) => {
                                         timeChipUndoRef.current = null;
                                         durationChipUndoRef.current = null;
                                         setEditingTask((cur) => {
@@ -3521,7 +3631,7 @@ export function WeeklyStrategyBoard() {
                                           return next;
                                         });
                                       },
-                                    })
+                                    )
                                   ) {
                                     return;
                                   }
@@ -3576,6 +3686,7 @@ export function WeeklyStrategyBoard() {
                                   tagChipUndoRef.current = null;
                                   timeChipUndoRef.current = null;
                                   durationChipUndoRef.current = null;
+                                  setSelectedTagIndex(null);
                                   setEditingTags(tags);
                                 }}
                               />
@@ -3643,6 +3754,7 @@ export function WeeklyStrategyBoard() {
                                 : estimateMinutesFor(row)
                             }
                             dimmed={task.done}
+                            readOnly={parentEstimateReadOnly}
                             onChange={(minutes) => {
                               if (isEditingTask) {
                                 const cur = editingTaskRef.current;
@@ -3678,6 +3790,12 @@ export function WeeklyStrategyBoard() {
                       <TaskTagPrefixes
                         tags={draftTags[day.key]}
                         separator={false}
+                        selectedTagIndex={selectedTagIndex}
+                        onTagClick={(_id, index) =>
+                          setSelectedTagIndex((cur) =>
+                            cur === index ? null : index,
+                          )
+                        }
                       />
                     </span>
                   )}
@@ -3687,6 +3805,7 @@ export function WeeklyStrategyBoard() {
                       tagChipUndoRef.current = null;
                       timeChipUndoRef.current = null;
                       durationChipUndoRef.current = null;
+                      setSelectedTagIndex(null);
                       setDrafts((d) => ({ ...d, [day.key]: e.target.value }));
                     }}
                     onKeyDown={(e) => {
@@ -3726,18 +3845,18 @@ export function WeeklyStrategyBoard() {
                         return;
                       }
                       if (
-                        handleTagChipKey(e, {
-                          key: `draft:${day.key}`,
-                          value: drafts[day.key],
-                          tags: draftTags[day.key],
-                          undoRef: tagChipUndoRef,
-                          onChange: ({ value, tags }) => {
+                        applyEditTagChipKey(
+                          e,
+                          `draft:${day.key}`,
+                          drafts[day.key],
+                          draftTags[day.key],
+                          ({ value, tags }) => {
                             timeChipUndoRef.current = null;
                             durationChipUndoRef.current = null;
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftTags((d) => ({ ...d, [day.key]: tags }));
                           },
-                        })
+                        )
                       ) {
                         return;
                       }
@@ -3828,6 +3947,7 @@ export function WeeklyStrategyBoard() {
                     tags={draftTags[day.key]}
                     onChange={(tags) => {
                       tagChipUndoRef.current = null;
+                      setSelectedTagIndex(null);
                       setDraftTags((d) => ({ ...d, [day.key]: tags }));
                     }}
                   />
@@ -3893,7 +4013,15 @@ export function WeeklyStrategyBoard() {
                       : null;
                 const missedId = boardRowId(row);
                 const missedSubs = subboxesFor(row, missedWeek);
-                const missedSubsOpen = openSubs[missedId] === true;
+                const missedSubsAllDone =
+                  missedSubs.length > 0 &&
+                  missedSubs.every((sub) => sub.done);
+                const showMissedSubs =
+                  missedSubs.length > 0 && !missedSubsAllDone;
+                const missedSubsOpen =
+                  showMissedSubs &&
+                  (missedSubs.some((sub) => !sub.done) ||
+                    openSubs[missedId] === true);
                 return (
                   <li
                     key={key}
@@ -3902,16 +4030,20 @@ export function WeeklyStrategyBoard() {
                     }
                     className="flex items-start gap-3 rounded-xl border border-border/70 bg-white/65 px-4 py-3 backdrop-blur-sm"
                   >
-                    <SubBoxToggle
-                      count={missedSubs.length}
-                      open={missedSubsOpen}
-                      onToggle={() =>
-                        setOpenSubs((cur) => ({
-                          ...cur,
-                          [missedId]: cur[missedId] !== true,
-                        }))
-                      }
-                    />
+                    {showMissedSubs ? (
+                      <SubBoxToggle
+                        count={missedSubs.length}
+                        open={missedSubsOpen}
+                        onToggle={() =>
+                          setOpenSubs((cur) => ({
+                            ...cur,
+                            [missedId]: cur[missedId] !== true,
+                          }))
+                        }
+                      />
+                    ) : (
+                      <span className="size-4 shrink-0" aria-hidden />
+                    )}
                     <Checkbox
                       checked={false}
                       onCheckedChange={() =>
@@ -3945,7 +4077,7 @@ export function WeeklyStrategyBoard() {
                           </span>
                         ) : null}
                       </p>
-                      {missedSubsOpen && missedSubs.length > 0 ? (
+                      {showMissedSubs && missedSubsOpen ? (
                         <div className="mt-1 ml-1 border-l border-seafoam/40 pl-2.5">
                           <SubBoxList
                             listKey={`missed:${missedWeek}:${boardRowId(row)}`}

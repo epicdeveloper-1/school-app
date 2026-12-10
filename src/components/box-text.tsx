@@ -133,10 +133,17 @@ type BoxTextProps = {
   dimmed?: boolean;
   className?: string;
   onChange?: (next: string) => void;
+  compactLinks?: boolean;
 };
 
 /** Task text that can be selected and linked with Ctrl/Cmd+K. */
-export function BoxText({ text, dimmed, className, onChange }: BoxTextProps) {
+export function BoxText({
+  text,
+  dimmed,
+  className,
+  onChange,
+  compactLinks = true,
+}: BoxTextProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const textRef = useRef(text);
   const onChangeRef = useRef(onChange);
@@ -158,7 +165,7 @@ export function BoxText({ text, dimmed, className, onChange }: BoxTextProps) {
 
   return (
     <span ref={ref} data-box-text="" className={className}>
-      <TaskRichText text={text} dimmed={dimmed} />
+      <TaskRichText text={text} dimmed={dimmed} compactLinks={compactLinks} />
     </span>
   );
 }

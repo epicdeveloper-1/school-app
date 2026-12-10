@@ -86,6 +86,7 @@ function ReminderRow({
   onDelete: () => void;
 }) {
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
+  const [selectedTagIndex, setSelectedTagIndex] = useState<number | null>(null);
 
   return (
     <li className="group flex min-w-0 items-start gap-2 rounded-lg px-1 py-1.5">
@@ -99,7 +100,14 @@ function ReminderRow({
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-1.5 gap-y-1">
           {editTags.length > 0 && (
             <span className="shrink-0 pt-1 text-sm leading-snug">
-              <TaskTagPrefixes tags={editTags} separator={false} />
+              <TaskTagPrefixes
+                tags={editTags}
+                separator={false}
+                selectedTagIndex={selectedTagIndex}
+                onTagClick={(_id, index) =>
+                  setSelectedTagIndex((cur) => (cur === index ? null : index))
+                }
+              />
             </span>
           )}
           <Textarea
@@ -108,6 +116,7 @@ function ReminderRow({
             value={draft}
             onChange={(e) => {
               tagChipUndoRef.current = null;
+              setSelectedTagIndex(null);
               onDraftChange(e.target.value);
             }}
             onKeyDown={(e) => {
@@ -117,6 +126,8 @@ function ReminderRow({
                   value: draft,
                   tags: editTags,
                   undoRef: tagChipUndoRef,
+                  selectedTagIndex,
+                  onSelectTag: setSelectedTagIndex,
                   onChange: ({ value, tags }) => {
                     onDraftChange(value);
                     onTagsChange(tags);
@@ -141,6 +152,7 @@ function ReminderRow({
             tags={editTags}
             onChange={(tags) => {
               tagChipUndoRef.current = null;
+              setSelectedTagIndex(null);
               onTagsChange(tags);
             }}
           />
@@ -231,6 +243,7 @@ export function RemindersPanel() {
     useState<RemindersCreatedAtOrder>("newest");
   const [groupByTag, setGroupByTag] = useState(DEFAULT_REMINDERS_GROUP_BY_TAG);
   const tagChipUndoRef = useRef<TagChipUndoState | null>(null);
+  const [composerTagIndex, setComposerTagIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const hasComposer = draft.trim().length > 0 || draftTags.length > 0;
@@ -414,7 +427,14 @@ export function RemindersPanel() {
       <div className="mb-4 flex min-w-0 flex-wrap items-center gap-2">
         {draftTags.length > 0 && (
           <span className="hidden shrink-0 text-sm leading-snug sm:inline">
-            <TaskTagPrefixes tags={draftTags} separator={false} />
+            <TaskTagPrefixes
+              tags={draftTags}
+              separator={false}
+              selectedTagIndex={composerTagIndex}
+              onTagClick={(_id, index) =>
+                setComposerTagIndex((cur) => (cur === index ? null : index))
+              }
+            />
           </span>
         )}
         <Textarea
@@ -422,6 +442,7 @@ export function RemindersPanel() {
           value={draft}
           onChange={(e) => {
             tagChipUndoRef.current = null;
+            setComposerTagIndex(null);
             setDraft(e.target.value);
           }}
           onKeyDown={(e) => {
@@ -431,6 +452,8 @@ export function RemindersPanel() {
                 value: draft,
                 tags: draftTags,
                 undoRef: tagChipUndoRef,
+                selectedTagIndex: composerTagIndex,
+                onSelectTag: setComposerTagIndex,
                 onChange: ({ value, tags }) => {
                   setDraft(value);
                   setDraftTags(tags);
@@ -454,6 +477,7 @@ export function RemindersPanel() {
           tags={draftTags}
           onChange={(tags) => {
             tagChipUndoRef.current = null;
+            setComposerTagIndex(null);
             setDraftTags(tags);
           }}
           align="right"

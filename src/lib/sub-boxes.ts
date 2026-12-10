@@ -29,6 +29,31 @@ export function normalizeSubBoxList(raw: unknown): SubBox[] {
   return out;
 }
 
+/** Sum of sub-box estimates; undefined when there are no subs or none have time. */
+export function subBoxEstimateSum(subs: SubBox[]): number | undefined {
+  if (subs.length === 0) return undefined;
+  let sum = 0;
+  let any = false;
+  for (const sub of subs) {
+    if (
+      typeof sub.estimateMinutes === "number" &&
+      sub.estimateMinutes > 0
+    ) {
+      sum += sub.estimateMinutes;
+      any = true;
+    }
+  }
+  return any ? sum : undefined;
+}
+
+/** Minutes still open across incomplete sub-boxes. */
+export function subBoxRemainingEstimateSum(subs: SubBox[]): number {
+  return subs.reduce(
+    (n, sub) => n + (sub.done ? 0 : (sub.estimateMinutes ?? 0)),
+    0,
+  );
+}
+
 export function normalizeSubBoxMap(
   raw: unknown,
 ): Record<string, SubBox[]> | undefined {

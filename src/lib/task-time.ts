@@ -489,15 +489,23 @@ export function estClockHhmm(date: Date = new Date()): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-export function sumEstimates(tasks: TaskItem[]): number {
+/** Day timing input; optional remaining when sub-boxes partially complete. */
+export type DayTimingTask = TaskItem & {
+  remainingEstimateMinutes?: number;
+};
+
+export function sumEstimates(tasks: Pick<TaskItem, "estimateMinutes">[]): number {
   return tasks.reduce((n, t) => n + (t.estimateMinutes ?? 0), 0);
 }
 
-export function remainingEstimates(tasks: TaskItem[]): number {
-  return tasks.reduce(
-    (n, t) => n + (t.done ? 0 : (t.estimateMinutes ?? 0)),
-    0,
-  );
+export function remainingEstimates(tasks: DayTimingTask[]): number {
+  return tasks.reduce((n, t) => {
+    if (t.done) return n;
+    if (t.remainingEstimateMinutes !== undefined) {
+      return n + t.remainingEstimateMinutes;
+    }
+    return n + (t.estimateMinutes ?? 0);
+  }, 0);
 }
 
 export function doneEstimates(tasks: TaskItem[]): number {
@@ -538,7 +546,7 @@ export type DayTimingStats = {
  *   early moves it earlier. Breaks are not removed from elapsed.
  */
 export function computeDayTimingStats(
-  tasks: TaskItem[],
+  tasks: DayTimingTask[],
   opts: {
     fixedStart?: string | null;
     breakMinutes?: number;

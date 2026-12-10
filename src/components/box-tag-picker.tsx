@@ -124,14 +124,19 @@ export function TaskTagPrefixes({
   dimmed,
   /** Append ` | ` after tags (before body text). Default true. */
   separator = true,
+  selectedTagIndex = null,
+  onTagClick,
 }: {
   tags?: BoxTag[] | null;
   dimmed?: boolean;
   separator?: boolean;
+  selectedTagIndex?: number | null;
+  onTagClick?: (tagId: BoxTag, index: number) => void;
 }) {
   useTags();
   const ordered = normalizeTaskTags(tags);
   if (ordered.length === 0) return null;
+  const interactive = typeof onTagClick === "function";
   return (
     <span className={dimmed ? "opacity-70" : undefined}>
       {ordered.map((id, i) => {
@@ -140,14 +145,33 @@ export function TaskTagPrefixes({
         // Trailing ` | ` stays glued to the tag so a wrap never leaves `|`
         // alone at the start of the next line — the whole `Tag |` unit moves.
         const trail = !isLast || separator;
+        const selected = interactive && selectedTagIndex === i;
+        const label = (
+          <span
+            style={{ color: meta.color }}
+            className={id === "optional" ? undefined : "font-semibold"}
+          >
+            {meta.label}
+          </span>
+        );
         return (
           <span key={id} className="whitespace-nowrap">
-            <span
-              style={{ color: meta.color }}
-              className={id === "optional" ? undefined : "font-semibold"}
-            >
-              {meta.label}
-            </span>
+            {interactive ? (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onTagClick(id, i)}
+                className={`rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+                  selected ? "bg-secondary/80 ring-1 ring-ring/40" : ""
+                }`}
+                aria-pressed={selected}
+                aria-label={`Tag ${meta.label}`}
+              >
+                {label}
+              </button>
+            ) : (
+              label
+            )}
             {trail && (
               <span className="font-semibold text-muted-foreground">
                 {" | "}
