@@ -418,6 +418,22 @@ function canLinkBoardRow(row: DayBoardRow): boolean {
   return row.kind === "task" || row.kind === "routine" || row.kind === "reminder";
 }
 
+/**
+ * Sub-box expand state: true/false is a user override; missing means
+ * open while any sub is incomplete, collapsed when all are done.
+ */
+function isSubBoxListOpen(
+  rowId: string,
+  subs: SubBox[],
+  openSubs: Record<string, boolean>,
+): boolean {
+  if (subs.length === 0) return false;
+  const flag = openSubs[rowId];
+  if (flag === true) return true;
+  if (flag === false) return false;
+  return subs.some((sub) => !sub.done);
+}
+
 /** Box body element, skipping sub-box text nested in the same row. */
 function boxTextAnchor(root: HTMLElement | null): HTMLElement | null {
   if (!root) return null;
@@ -929,7 +945,7 @@ export function WeeklyStrategyBoard() {
   const applyBoardBoxLinkRef = useRef<
     (row: DayBoardRow, day: DayKey, week: string, href: string) => void
   >(() => {});
-  /** Row ids whose sub-boxes are expanded. Missing ids stay collapsed. */
+  /** Sub-box expand overrides; missing = open while incomplete, else collapsed. */
   const [openSubs, setOpenSubs] = useState<Record<string, boolean>>(() => {
     const sub = peekEditDraft<{ listKey: string }>(SUBBOX_EDIT_KEY);
     return sub?.listKey ? { [sub.listKey]: true } : {};
@@ -2587,16 +2603,16 @@ export function WeeklyStrategyBoard() {
     });
   }
 
-  function toggleBoardRow(day: DayKey, row: DayBoardRow) {
+  function setBoardRowDone(
+    day: DayKey,
+    row: DayBoardRow,
+    done: boolean,
+    explicitWeek?: string,
+  ) {
     const rowDone = rowSortKey(row, csWeek).done;
-    const subs = subboxesFor(row);
-    if (!rowDone && subs.some((sub) => !sub.done)) {
-      setRowSubboxes(
-        row,
-        day,
-        subs.map((sub) => ({ ...sub, done: true })),
-      );
-    }
+    if (rowDone === done) return;
+    const writeWeek =
+      row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
     switch (row.kind) {
       case "event":
         void toggleEventBox(row.item.id);
@@ -2605,10 +2621,7 @@ export function WeeklyStrategyBoard() {
         void toggleCs234Item(row.item.id);
         break;
       case "routine":
-        void toggleRecurringTodo(
-          row.item.todoId,
-          row.carry?.sourceWeekOf ?? weekOf,
-        );
+        void toggleRecurringTodo(row.item.todoId, writeWeek);
         break;
       case "reminder":
         void toggleReminder(row.item.reminderId);
@@ -2620,12 +2633,38 @@ export function WeeklyStrategyBoard() {
         );
         break;
       case "task":
-        toggleTask(
-          row.carry?.sourceDay ?? day,
-          row.item.id,
-          row.carry?.sourceWeekOf ?? weekOf,
-        );
+        toggleTask(row.carry?.sourceDay ?? day, row.item.id, writeWeek);
         break;
+    }
+  }
+
+  function toggleBoardRow(day: DayKey, row: DayBoardRow) {
+    const rowDone = rowSortKey(row, csWeek).done;
+    const subs = subboxesFor(row);
+    if (!rowDone && subs.some((sub) => !sub.done)) {
+      setRowSubboxes(
+        row,
+        day,
+        subs.map((sub) => ({ ...sub, done: true })),
+      );
+    }
+    setBoardRowDone(day, row, !rowDone);
+  }
+
+  /** Persist sub-boxes and roll the parent checkbox up/down with them. */
+  function commitRowSubboxes(
+    row: DayBoardRow,
+    day: DayKey,
+    next: SubBox[],
+    explicitWeek?: string,
+  ) {
+    const parentDone = rowSortKey(row, csWeek).done;
+    setRowSubboxes(row, day, next, explicitWeek);
+    if (next.length === 0) return;
+    if (next.every((sub) => sub.done)) {
+      setBoardRowDone(day, row, true, explicitWeek);
+    } else if (parentDone) {
+      setBoardRowDone(day, row, false, explicitWeek);
     }
   }
 
@@ -2671,14 +2710,7 @@ export function WeeklyStrategyBoard() {
       const next = subs.map((sub) =>
         sub.id === split.subId ? { ...sub, done: true } : sub,
       );
-      setRowSubboxes(row, day, next);
-      if (
-        next.length > 0 &&
-        next.every((sub) => sub.done) &&
-        !rowSortKey(row, csWeek).done
-      ) {
-        toggleBoardRow(day, row);
-      }
+      commitRowSubboxes(row, day, next);
       return;
     }
     if (!rowSortKey(row, csWeek).done) {
@@ -3055,13 +3087,8 @@ export function WeeklyStrategyBoard() {
                           ) : null,
                       };
                       const subs = subboxesFor(row);
-                      const subsAllDone =
-                        subs.length > 0 && subs.every((sub) => sub.done);
-                      const showSubs = subs.length > 0 && !subsAllDone;
-                      const subOpen =
-                        showSubs &&
-                        (subs.some((sub) => !sub.done) ||
-                          openSubs[rowId] === true);
+                      const showSubs = subs.length > 0;
+                      const subOpen = isSubBoxListOpen(rowId, subs, openSubs);
                       const subLeading = showSubs ? (
                         <SubBoxToggle
                           count={subs.length}
@@ -3069,7 +3096,7 @@ export function WeeklyStrategyBoard() {
                           onToggle={() =>
                             setOpenSubs((cur) => ({
                               ...cur,
-                              [rowId]: cur[rowId] !== true,
+                              [rowId]: !isSubBoxListOpen(rowId, subs, cur),
                             }))
                           }
                         />
@@ -3081,7 +3108,7 @@ export function WeeklyStrategyBoard() {
                               listKey={rowId}
                               items={subs}
                               onChange={(next) =>
-                                setRowSubboxes(row, day.key, next)
+                                commitRowSubboxes(row, day.key, next)
                               }
                               pendingEditId={
                                 subFocus?.rowId === rowId
@@ -4130,15 +4157,12 @@ export function WeeklyStrategyBoard() {
                       : null;
                 const missedId = boardRowId(row);
                 const missedSubs = subboxesFor(row, missedWeek);
-                const missedSubsAllDone =
-                  missedSubs.length > 0 &&
-                  missedSubs.every((sub) => sub.done);
-                const showMissedSubs =
-                  missedSubs.length > 0 && !missedSubsAllDone;
-                const missedSubsOpen =
-                  showMissedSubs &&
-                  (missedSubs.some((sub) => !sub.done) ||
-                    openSubs[missedId] === true);
+                const showMissedSubs = missedSubs.length > 0;
+                const missedSubsOpen = isSubBoxListOpen(
+                  missedId,
+                  missedSubs,
+                  openSubs,
+                );
                 return (
                   <li
                     key={key}
@@ -4154,7 +4178,11 @@ export function WeeklyStrategyBoard() {
                         onToggle={() =>
                           setOpenSubs((cur) => ({
                             ...cur,
-                            [missedId]: cur[missedId] !== true,
+                            [missedId]: !isSubBoxListOpen(
+                              missedId,
+                              missedSubs,
+                              cur,
+                            ),
                           }))
                         }
                       />
@@ -4200,7 +4228,7 @@ export function WeeklyStrategyBoard() {
                             listKey={`missed:${missedWeek}:${boardRowId(row)}`}
                             items={missedSubs}
                             onChange={(next) =>
-                              setRowSubboxes(row, day, next, missedWeek)
+                              commitRowSubboxes(row, day, next, missedWeek)
                             }
                             pendingEditId={
                               subFocus?.rowId === missedId
