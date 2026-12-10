@@ -142,7 +142,7 @@ export function BoxContextMenu({
       onMouseDown={holdThroughScroll}
       onClick={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
-      className="fixed z-[80] w-60 rounded-xl border border-border/80 bg-white p-1.5 shadow-lg"
+      className="fixed z-[80] w-60 rounded-xl border border-border/80 bg-popover p-1.5 shadow-lg"
       style={{
         left: pos?.left ?? x,
         top: pos?.top ?? y,
@@ -396,7 +396,7 @@ function ValueField({
             onCancel();
           }
         }}
-        className="h-8 bg-white text-sm"
+        className="h-8 bg-background text-sm"
       />
       {error ? (
         <span className="mt-1 block px-1 text-[11px] text-red-600">

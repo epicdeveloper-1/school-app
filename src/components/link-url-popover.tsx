@@ -175,7 +175,7 @@ export function LinkUrlPopoverHost() {
       data-link-popover=""
       role="dialog"
       aria-label="Add link"
-      className="fixed z-[90] flex items-center gap-1.5 rounded-lg bg-white px-1.5 py-1.5 shadow-[0_1px_3px_rgba(60,64,67,0.3),0_4px_12px_rgba(60,64,67,0.18)]"
+      className="fixed z-[90] flex items-center gap-1.5 rounded-lg border border-border/60 bg-popover px-1.5 py-1.5 shadow-lg"
       style={{
         top: pos?.top ?? -9999,
         left: pos?.left ?? 0,
@@ -194,9 +194,9 @@ export function LinkUrlPopoverHost() {
     >
       <span
         aria-hidden
-        className="pointer-events-none absolute -top-1.5 left-4 h-3 w-5 rounded-t-md bg-white"
+        className="pointer-events-none absolute -top-1.5 left-4 h-3 w-5 rounded-t-md bg-popover"
       />
-      <label className="flex h-8 min-w-0 items-center gap-1.5 rounded border-2 border-[#1a73e8] bg-white px-1.5">
+      <label className="flex h-8 min-w-0 items-center gap-1.5 rounded border-2 border-ring bg-background px-1.5">
         <Search className="size-4 shrink-0 text-[#5f6368]" strokeWidth={2} />
         <input
           ref={inputRef}

@@ -264,7 +264,7 @@ export function SubBoxList({
                       cancelEdit();
                     }
                   }}
-                  className="h-7 min-w-0 flex-1 bg-white/90 text-sm"
+                  className="h-7 min-w-0 flex-1 bg-background/90 text-sm"
                 />
                 <Button
                   type="button"

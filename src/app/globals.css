@@ -91,6 +91,44 @@
   --sidebar-ring: #1f9e8f;
 }
 
+.dark {
+  --ink: #e4f0ee;
+  --seafoam: #3dbfab;
+  --mist: #1a3338;
+  --glow: #f2b705;
+  --background: #0e1a1e;
+  --foreground: #e4f0ee;
+  --card: #162a30cc;
+  --card-foreground: #e4f0ee;
+  --popover: #15272c;
+  --popover-foreground: #e4f0ee;
+  --primary: #e4f0ee;
+  --primary-foreground: #0e1a1e;
+  --secondary: #1e363c;
+  --secondary-foreground: #e4f0ee;
+  --muted: #1a2f35;
+  --muted-foreground: #8fafb5;
+  --accent: #3dbfab;
+  --accent-foreground: #0e1a1e;
+  --destructive: oklch(0.65 0.2 27);
+  --border: #2a4a52;
+  --input: #2a4a52;
+  --ring: #3dbfab;
+  --chart-1: #3dbfab;
+  --chart-2: #e4f0ee;
+  --chart-3: #f2b705;
+  --chart-4: #8fafb5;
+  --chart-5: #2a6b63;
+  --sidebar: #0e1a1e;
+  --sidebar-foreground: #e4f0ee;
+  --sidebar-primary: #3dbfab;
+  --sidebar-primary-foreground: #0e1a1e;
+  --sidebar-accent: #1e363c;
+  --sidebar-accent-foreground: #e4f0ee;
+  --sidebar-border: #2a4a52;
+  --sidebar-ring: #3dbfab;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -165,9 +203,22 @@
   background-attachment: fixed;
 }
 
+.dark .app-shell {
+  background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(61, 191, 171, 0.14) 0%, transparent 55%),
+    radial-gradient(900px 420px at 95% 5%, rgba(242, 183, 5, 0.07) 0%, transparent 45%),
+    linear-gradient(180deg, #0c1619 0%, #0e1a1e 40%, #0b1518 100%);
+}
+
 .grid-texture {
   background-image:
     linear-gradient(rgba(11, 36, 48, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(11, 36, 48, 0.035) 1px, transparent 1px);
   background-size: 28px 28px;
+}
+
+.dark .grid-texture {
+  background-image:
+    linear-gradient(rgba(228, 240, 238, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(228, 240, 238, 0.04) 1px, transparent 1px);
 }

@@ -198,7 +198,7 @@ export function WeeklyRoutinesPanel() {
 
   if (!ready) {
     return (
-      <section className="animate-rise rounded-2xl border border-border/70 bg-white/65 p-4 backdrop-blur-sm sm:p-5">
+      <section className="animate-rise rounded-2xl border border-border/70 bg-card/65 p-4 backdrop-blur-sm sm:p-5">
         <p className="text-sm text-muted-foreground">Loading weekly routines…</p>
       </section>
     );
@@ -232,7 +232,7 @@ export function WeeklyRoutinesPanel() {
     return (
       <li
         key={todo.id}
-        className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-white/80 px-3 py-2"
+        className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-background/80 px-3 py-2"
       >
         <span className="w-9 shrink-0 text-xs font-medium text-muted-foreground">
           {dayShort(todo.day)}
@@ -276,7 +276,7 @@ export function WeeklyRoutinesPanel() {
     return (
       <li
         key={todo.id}
-        className="flex flex-wrap items-end gap-2 rounded-xl border border-seafoam/40 bg-white/80 px-3 py-2"
+        className="flex flex-wrap items-end gap-2 rounded-xl border border-seafoam/40 bg-background/80 px-3 py-2"
       >
         <label className="text-sm">
           <span className="mb-1 block text-xs text-muted-foreground">Day</span>
@@ -288,7 +288,7 @@ export function WeeklyRoutinesPanel() {
                 d ? { ...d, day: e.target.value as DayKey } : d,
               )
             }
-            className="h-9 rounded-lg border border-input bg-white px-2 text-xs"
+            className="h-9 rounded-lg border border-input bg-background px-2 text-xs"
             aria-label="Day of week"
           >
             {DAYS.map((d) => (
@@ -329,7 +329,7 @@ export function WeeklyRoutinesPanel() {
                 cancelEdit();
               }
             }}
-            className="bg-white"
+            className="bg-background"
             aria-label="Routine text"
           />
         </label>
@@ -346,7 +346,7 @@ export function WeeklyRoutinesPanel() {
                   : d,
               )
             }
-            className="w-[7.5rem] bg-white text-xs"
+            className="w-[7.5rem] bg-background text-xs"
             aria-label="Start time"
           />
         </label>
@@ -361,7 +361,7 @@ export function WeeklyRoutinesPanel() {
                 d ? { ...d, endTime: e.target.value } : d,
               )
             }
-            className="w-[7.5rem] bg-white text-xs"
+            className="w-[7.5rem] bg-background text-xs"
             aria-label="End time"
           />
         </label>
@@ -420,7 +420,7 @@ export function WeeklyRoutinesPanel() {
 
   function renderDraftRow(day: DayKey) {
     return (
-      <li className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-seafoam/40 bg-white/50 px-3 py-2">
+      <li className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-seafoam/40 bg-muted/50 px-3 py-2">
         <label className="min-w-[12rem] flex-1 text-sm">
           <span className="mb-1 block text-xs text-muted-foreground">Task</span>
           <Input
@@ -455,7 +455,7 @@ export function WeeklyRoutinesPanel() {
               }
             }}
             placeholder="e.g. Practice scales"
-            className="bg-white/80"
+            className="bg-background/80"
             aria-label="New routine text"
           />
         </label>
@@ -468,7 +468,7 @@ export function WeeklyRoutinesPanel() {
             onChange={(e) =>
               setDraft((d) => applyStartTimeChange(d, e.target.value))
             }
-            className="w-[7.5rem] bg-white/80"
+            className="w-[7.5rem] bg-background/80"
           />
         </label>
         <label className="text-sm">
@@ -480,7 +480,7 @@ export function WeeklyRoutinesPanel() {
             onChange={(e) =>
               setDraft((d) => ({ ...d, endTime: e.target.value }))
             }
-            className="w-[7.5rem] bg-white/80"
+            className="w-[7.5rem] bg-background/80"
           />
         </label>
         <div className="pb-0.5">
@@ -517,7 +517,7 @@ export function WeeklyRoutinesPanel() {
   }
 
   return (
-    <section className="animate-rise rounded-2xl border border-border/70 bg-white/65 p-4 backdrop-blur-sm sm:p-5">
+    <section className="animate-rise rounded-2xl border border-border/70 bg-card/65 p-4 backdrop-blur-sm sm:p-5">
       <button
         type="button"
         onClick={() => setSectionOpen((v) => !v)}

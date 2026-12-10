@@ -144,7 +144,7 @@ export function DayTimingSummary({
     >
       {stats.remainingMinutes > 0 && (
         <span
-          className="rounded-md border border-border/70 bg-white/80 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink"
+          className="rounded-md border border-border/70 bg-background/80 px-1.5 py-0.5 text-xs font-medium tabular-nums text-ink"
           title="Remaining estimated time"
         >
           {formatDuration(stats.remainingMinutes)}
@@ -167,7 +167,7 @@ export function DayTimingSummary({
         <div
           role="dialog"
           aria-label="Day timing stats"
-          className="absolute top-full right-0 z-40 mt-1 w-72 rounded-xl border border-border/80 bg-white p-3 shadow-lg"
+          className="absolute top-full right-0 z-40 mt-1 w-72 rounded-xl border border-border/80 bg-popover p-3 shadow-lg"
           onMouseEnter={clearHoverTimer}
         >
           <dl className="space-y-2 text-sm">
@@ -229,7 +229,7 @@ export function DayTimingSummary({
                     }
                   }}
                   placeholder="e.g. 2:00 PM"
-                  className="h-8 bg-white text-sm"
+                  className="h-8 bg-background text-sm"
                 />
               </label>
               <Button
@@ -257,7 +257,7 @@ export function DayTimingSummary({
                   }
                 }}
                 placeholder="e.g. 30m"
-                className="h-8 bg-white text-sm"
+                className="h-8 bg-background text-sm"
               />
             </label>
             <p className="text-[11px] leading-snug text-muted-foreground">
@@ -342,7 +342,7 @@ export function TaskEstimateInput({
         onMouseDown={(e) => e.stopPropagation()}
         aria-label="Estimated time"
         placeholder=""
-        className="h-6 w-16 shrink-0 bg-white/90 px-1.5 text-center text-xs tabular-nums"
+        className="h-6 w-16 shrink-0 bg-background/90 px-1.5 text-center text-xs tabular-nums"
       />
     );
   }

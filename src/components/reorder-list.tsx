@@ -333,7 +333,7 @@ export function ReorderRow({
         createPortal(
           <div
             aria-hidden
-            className="pointer-events-none fixed z-[500] overflow-hidden rounded-lg border-2 border-ink bg-white shadow-md"
+            className="pointer-events-none fixed z-[500] overflow-hidden rounded-lg border-2 border-ink bg-card shadow-md"
             style={{
               left: float.x - float.offsetX,
               top: float.y - float.offsetY,

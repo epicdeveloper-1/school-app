@@ -32,7 +32,7 @@ export function AppNav() {
   const pathname = usePathname() ?? "/";
 
   return (
-    <nav className="flex items-center gap-1 rounded-lg border border-border/70 bg-white/60 p-1 backdrop-blur-sm">
+    <nav className="flex items-center gap-1 rounded-lg border border-border/70 bg-card/60 p-1 backdrop-blur-sm">
       {LINKS.map((link) => {
         const active = link.match(pathname);
         return (

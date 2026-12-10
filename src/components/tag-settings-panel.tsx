@@ -21,7 +21,7 @@ import type { BoxTagMeta } from "@/lib/box-tags";
 
 function TagPreview({ meta }: { meta: Pick<BoxTagMeta, "label" | "color"> }) {
   return (
-    <div className="flex items-center gap-2.5 rounded-lg border border-border/70 bg-white/80 px-2.5 py-1.5">
+    <div className="flex items-center gap-2.5 rounded-lg border border-border/70 bg-background/80 px-2.5 py-1.5">
       <span className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
         Preview
       </span>
@@ -359,7 +359,7 @@ export function TagSettingsPanel() {
         ))}
       </ul>
 
-      <div className="overflow-hidden rounded-xl border border-dashed border-border/80 bg-white/50">
+      <div className="overflow-hidden rounded-xl border border-dashed border-border/80 bg-muted/50">
         <button
           type="button"
           onClick={() => setAddingOpen((v) => !v)}

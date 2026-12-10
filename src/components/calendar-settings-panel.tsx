@@ -46,7 +46,7 @@ export function CalendarSettingsPanel() {
           value={weekStartsOn}
           disabled={!ready}
           onChange={(event) => void onChange(event.target.value as DayKey)}
-          className="mt-1 h-9 w-full max-w-xs rounded-lg border border-input bg-white px-2 text-sm text-ink disabled:opacity-60"
+          className="mt-1 h-9 w-full max-w-xs rounded-lg border border-input bg-background px-2 text-sm text-ink disabled:opacity-60"
         >
           {CALENDAR_WEEK_START_OPTIONS.map((day) => (
             <option key={day.key} value={day.key}>

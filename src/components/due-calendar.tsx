@@ -356,7 +356,7 @@ function RuleEstimateInput({
       placeholder="2h"
       aria-label="Default box duration"
       title="Default time for every occurrence"
-      className="h-8 w-14 shrink-0 bg-white px-1.5 text-center text-xs tabular-nums"
+      className="h-8 w-14 shrink-0 bg-background px-1.5 text-center text-xs tabular-nums"
     />
   );
 }
@@ -892,7 +892,7 @@ export function DueCalendar() {
         </div>
       </div>
 
-      <div className="mb-6 rounded-2xl border border-border/70 bg-white/65 p-3 backdrop-blur-sm sm:p-4">
+      <div className="mb-6 rounded-2xl border border-border/70 bg-card/65 p-3 backdrop-blur-sm sm:p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -910,7 +910,7 @@ export function DueCalendar() {
               }}
               placeholder="Search titles, notes, courses…"
               aria-label="Search due dates"
-              className="bg-white/80 pr-8 pl-8"
+              className="bg-background/80 pr-8 pl-8"
             />
             {query ? (
               <button
@@ -924,7 +924,7 @@ export function DueCalendar() {
             ) : null}
           </div>
           <div
-            className="flex shrink-0 rounded-lg border border-border/70 bg-white/70 p-0.5"
+            className="flex shrink-0 rounded-lg border border-border/70 bg-card/70 p-0.5"
             role="group"
             aria-label="Event type"
           >
@@ -960,7 +960,7 @@ export function DueCalendar() {
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                   on
                     ? "text-ink"
-                    : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
+                    : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
                 }`}
                 style={
                   on
@@ -1047,7 +1047,7 @@ export function DueCalendar() {
         }`}
       >
         {showList ? (
-          <div className="animate-rise rounded-2xl border border-border/70 bg-white/65 p-3 backdrop-blur-sm sm:p-4">
+          <div className="animate-rise rounded-2xl border border-border/70 bg-card/65 p-3 backdrop-blur-sm sm:p-4">
             {filteredInstances.length === 0 ? (
               <p className="px-2 py-10 text-center text-sm text-muted-foreground">
                 No matching dues
@@ -1056,7 +1056,7 @@ export function DueCalendar() {
               <div className="max-h-[36rem] overflow-y-auto">
                 {matchGroups.map((group) => (
                   <section key={group.key} className="mb-3 last:mb-0">
-                    <h2 className="sticky top-0 z-10 bg-white/90 px-2 py-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase backdrop-blur-sm">
+                    <h2 className="sticky top-0 z-10 bg-background/90 px-2 py-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase backdrop-blur-sm">
                       {group.label}
                     </h2>
                     <ul className="flex flex-col gap-1">
@@ -1082,7 +1082,7 @@ export function DueCalendar() {
                               className={`flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors ${
                                 active
                                   ? "border-seafoam/60 bg-seafoam/10"
-                                  : "border-transparent bg-white/40 hover:border-seafoam/40 hover:bg-white/80"
+                                  : "border-transparent bg-muted/40 hover:border-seafoam/40 hover:bg-card/80"
                               }`}
                             >
                               <span
@@ -1135,7 +1135,7 @@ export function DueCalendar() {
             )}
           </div>
         ) : (
-          <div className="animate-rise rounded-2xl border border-border/70 bg-white/65 p-3 backdrop-blur-sm sm:p-4">
+          <div className="animate-rise rounded-2xl border border-border/70 bg-card/65 p-3 backdrop-blur-sm sm:p-4">
           <div className="mb-1 grid grid-cols-7 gap-px">
             {weekdayHeaders.map((day) => (
               <div
@@ -1156,7 +1156,7 @@ export function DueCalendar() {
               return (
                 <div
                   key={week[0]?.date ?? weekIndex}
-                  className="rounded-xl border border-border/40 bg-white/40"
+                  className="rounded-xl border border-border/40 bg-muted/40"
                 >
                   <div className="grid grid-cols-7 gap-px">
                     {week.map((cell) => {
@@ -1173,7 +1173,7 @@ export function DueCalendar() {
                               ? "bg-seafoam/15"
                               : isToday
                                 ? "bg-glow/15"
-                                : "hover:bg-white/80"
+                                : "hover:bg-card/80"
                           } ${cell.inMonth ? "text-ink" : "text-muted-foreground/50"}`}
                         >
                           <span
@@ -1251,7 +1251,7 @@ export function DueCalendar() {
         )}
 
         <aside
-          className={`animate-rise-delay-1 flex min-h-[20rem] flex-col rounded-2xl border border-border/70 bg-white/65 p-4 backdrop-blur-sm ${
+          className={`animate-rise-delay-1 flex min-h-[20rem] flex-col rounded-2xl border border-border/70 bg-card/65 p-4 backdrop-blur-sm ${
             showList && !draft ? "hidden" : ""
           }`}
         >
@@ -1368,7 +1368,7 @@ export function DueCalendar() {
                         ? personalEventPlaceholder()
                         : "e.g. Essay draft"
                     }
-                    className="bg-white/80"
+                    className="bg-background/80"
                   />
                 </label>
                 <label className="block text-sm">
@@ -1389,7 +1389,7 @@ export function DueCalendar() {
                         return { ...d, date, endDate };
                       })
                     }
-                    className="bg-white/80"
+                    className="bg-background/80"
                   />
                 </label>
                 <label className="block text-sm">
@@ -1405,7 +1405,7 @@ export function DueCalendar() {
                     onChange={(endDate) =>
                       setDraft((d) => (d ? { ...d, endDate } : d))
                     }
-                    className="bg-white/80"
+                    className="bg-background/80"
                   />
                   {draft.endDate && draft.endDate > draft.date ? (
                     <p className="mt-1 text-xs text-muted-foreground">
@@ -1430,7 +1430,7 @@ export function DueCalendar() {
                           : d,
                       );
                     }}
-                    className="h-8 w-full rounded-lg border border-input bg-white/80 px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="h-8 w-full rounded-lg border border-input bg-background/80 px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                   >
                     {(courses.includes(draft.course)
                       ? courses
@@ -1469,7 +1469,7 @@ export function DueCalendar() {
                           };
                         })
                       }
-                      className="w-[7.5rem] bg-white/80"
+                      className="w-[7.5rem] bg-background/80"
                     />
                   </label>
                   <label className="text-sm">
@@ -1487,7 +1487,7 @@ export function DueCalendar() {
                           d ? { ...d, endTime: e.target.value } : d,
                         )
                       }
-                      className="w-[7.5rem] bg-white/80"
+                      className="w-[7.5rem] bg-background/80"
                     />
                   </label>
                 </div>
@@ -1501,11 +1501,11 @@ export function DueCalendar() {
                       )
                     }
                     placeholder="Notes…"
-                    className="min-h-16 resize-y bg-white/80"
+                    className="min-h-16 resize-y bg-background/80"
                   />
                 </label>
 
-                <div className="rounded-xl border border-border/60 bg-white/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
                   <label className="flex items-center gap-2 text-sm font-medium text-ink">
                     <input
                       type="checkbox"
@@ -1536,7 +1536,7 @@ export function DueCalendar() {
                           onChange={(until) =>
                             setDraft((d) => (d ? { ...d, until } : d))
                           }
-                          className="bg-white/80"
+                          className="bg-background/80"
                         />
                       </label>
                     </>
@@ -1587,7 +1587,7 @@ export function DueCalendar() {
                           return (
                           <li
                             key={slot.key}
-                            className={`flex flex-wrap items-end gap-2 rounded-lg border bg-white/80 p-2 ${
+                            className={`flex flex-wrap items-end gap-2 rounded-lg border bg-background/80 p-2 ${
                               isOpen
                                 ? "border-seafoam/60 ring-1 ring-seafoam/30"
                                 : "border-border/50"
@@ -1615,7 +1615,7 @@ export function DueCalendar() {
                                       : d,
                                   );
                                 }}
-                                className="bg-white"
+                                className="bg-background"
                               />
                             </label>
                             <label className="text-xs">
@@ -1652,7 +1652,7 @@ export function DueCalendar() {
                                       : d,
                                   );
                                 }}
-                                className="w-[7.5rem] bg-white"
+                                className="w-[7.5rem] bg-background"
                               />
                             </label>
                             <label className="text-xs">
@@ -1678,7 +1678,7 @@ export function DueCalendar() {
                                       : d,
                                   );
                                 }}
-                                className="w-[7.5rem] bg-white"
+                                className="w-[7.5rem] bg-background"
                               />
                             </label>
                             <Button
@@ -1791,7 +1791,7 @@ export function DueCalendar() {
                   )}
                 </div>
 
-                <div className="rounded-xl border border-border/60 bg-white/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
                   <label className="flex items-center gap-2 text-sm font-medium text-ink">
                     <input
                       type="checkbox"
@@ -1814,7 +1814,7 @@ export function DueCalendar() {
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-border/60 bg-white/50 p-3">
+                <div className="rounded-xl border border-border/60 bg-muted/50 p-3">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <p className="text-sm font-medium text-ink">Board boxes</p>
                     <Button
@@ -1851,7 +1851,7 @@ export function DueCalendar() {
                       {draft.rules.map((rule) => (
                         <li
                           key={rule.id}
-                          className="rounded-lg border border-border/50 bg-white/80 p-2"
+                          className="rounded-lg border border-border/50 bg-background/80 p-2"
                         >
                           <div className="mb-2 flex flex-wrap gap-2">
                             <select
@@ -1862,7 +1862,7 @@ export function DueCalendar() {
                                     .value as BoardPlacementRelative,
                                 })
                               }
-                              className="h-8 rounded-lg border border-input bg-white px-2 text-xs"
+                              className="h-8 rounded-lg border border-input bg-background px-2 text-xs"
                             >
                               <option value="weekOf">Week of</option>
                               <option value="weekPrior">Week prior</option>
@@ -1874,7 +1874,7 @@ export function DueCalendar() {
                                   day: e.target.value as DayKey,
                                 })
                               }
-                              className="h-8 rounded-lg border border-input bg-white px-2 text-xs"
+                              className="h-8 rounded-lg border border-input bg-background px-2 text-xs"
                             >
                               {DAYS.map((d) => (
                                 <option key={d.key} value={d.key}>
@@ -1916,7 +1916,7 @@ export function DueCalendar() {
                                 updateRule(rule.id, { text: e.target.value })
                               }
                               placeholder="Box text"
-                              className="h-8 min-w-[8rem] flex-1 bg-white text-sm"
+                              className="h-8 min-w-[8rem] flex-1 bg-background text-sm"
                             />
                             <label className="text-xs">
                               <span className="sr-only">Start</span>
@@ -1935,7 +1935,7 @@ export function DueCalendar() {
                                     ...(endTime ? { endTime } : {}),
                                   });
                                 }}
-                                className="h-8 w-[7.5rem] bg-white text-xs"
+                                className="h-8 w-[7.5rem] bg-background text-xs"
                                 aria-label="Start time"
                               />
                             </label>
@@ -1952,7 +1952,7 @@ export function DueCalendar() {
                                     endTime: e.target.value || undefined,
                                   })
                                 }
-                                className="h-8 w-[7.5rem] bg-white text-xs"
+                                className="h-8 w-[7.5rem] bg-background text-xs"
                                 aria-label="End time"
                               />
                             </label>
@@ -2096,7 +2096,7 @@ export function DueCalendar() {
                     <button
                       type="button"
                       onClick={() => openEdit(event)}
-                      className="w-full rounded-xl border border-border/70 bg-white/80 px-3 py-3 text-left transition-colors hover:border-seafoam/50"
+                      className="w-full rounded-xl border border-border/70 bg-background/80 px-3 py-3 text-left transition-colors hover:border-seafoam/50"
                     >
                       <p
                         className="text-xs font-semibold tracking-wider uppercase"
@@ -2150,7 +2150,7 @@ export function DueCalendar() {
                           <button
                             type="button"
                             onClick={() => jumpToDate(event.instanceDate)}
-                            className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/80"
+                            className="flex w-full items-baseline gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-card/80"
                           >
                             <span
                               className="size-1.5 shrink-0 translate-y-0.5 rounded-full"

@@ -45,7 +45,7 @@ export function BoardSettingsPanel() {
         {BOARD_COMPLETED_DISPLAY_OPTIONS.map((option) => (
           <label
             key={option.value}
-            className="flex cursor-pointer gap-2.5 rounded-lg border border-border/60 bg-white/70 px-3 py-2.5 has-[:checked]:border-seafoam/50 has-[:checked]:bg-seafoam/5"
+            className="flex cursor-pointer gap-2.5 rounded-lg border border-border/60 bg-card/70 px-3 py-2.5 has-[:checked]:border-seafoam/50 has-[:checked]:bg-seafoam/5"
           >
             <input
               type="radio"

@@ -134,7 +134,7 @@ export function Cs234Checklist() {
             return (
               <details
                 key={w.week}
-                className="group rounded-2xl border border-border/70 bg-white/65 backdrop-blur-sm open:border-seafoam/40"
+                className="group rounded-2xl border border-border/70 bg-card/65 backdrop-blur-sm open:border-seafoam/40"
               >
                 <summary className="cursor-pointer list-none px-4 py-3 sm:px-5">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">

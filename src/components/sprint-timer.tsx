@@ -135,7 +135,7 @@ export function SprintPicker({
         if (event.target === event.currentTarget) onCancel();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-border/80 bg-white shadow-xl">
+      <div className="flex max-h-[85vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-border/80 bg-card shadow-xl">
         <div className="flex items-start justify-between gap-3 border-b border-border/60 px-4 py-3">
           <div>
             <p className="text-xs font-medium tracking-wide text-seafoam uppercase">

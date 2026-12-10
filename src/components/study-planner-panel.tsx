@@ -136,7 +136,7 @@ function DateField({
       key={value || "empty"}
       type="date"
       defaultValue={value}
-      className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink"
+      className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink"
       onBlur={(e) => {
         const next = e.target.value;
         if (next !== value) onChange(next);
@@ -162,7 +162,7 @@ function ExamTimeField({
 
   return (
     <input
-      className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground"
+      className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink placeholder:text-muted-foreground"
       value={draft}
       placeholder="e.g. 2:00 PM"
       aria-label="Exam time"
@@ -266,18 +266,18 @@ function HoursDurationField({
 }
 
 const fieldClass =
-  "w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
 const labelClass = "mb-1 block text-xs font-medium tracking-wide text-muted-foreground uppercase";
 const btnClass =
-  "inline-flex items-center justify-center rounded-md border border-border bg-white px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
 const btnPrimaryClass =
   "inline-flex items-center justify-center rounded-md bg-ink px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50";
 const btnDangerClass =
   "inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50";
 const btnGhostClass =
-  "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-ink";
+  "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-card/70 hover:text-ink";
 const panelClass =
-  "rounded-xl border border-border/70 bg-white/70 p-4 shadow-sm backdrop-blur-sm sm:p-5";
+  "rounded-xl border border-border/70 bg-card/70 p-4 shadow-sm backdrop-blur-sm sm:p-5";
 
 export function StudyPlannerPanel() {
   const { tags: boxTags } = useTags();
@@ -1495,7 +1495,7 @@ export function StudyPlannerPanel() {
             {summaries.map((s) => (
               <div
                 key={s.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-white/80 px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/80 bg-background/80 px-4 py-3"
               >
                 <button
                   type="button"
@@ -1558,7 +1558,7 @@ export function StudyPlannerPanel() {
             </div>
           </div>
 
-          <div className="mb-4 flex flex-wrap gap-1 rounded-lg border border-border/70 bg-white/60 p-1 backdrop-blur-sm">
+          <div className="mb-4 flex flex-wrap gap-1 rounded-lg border border-border/70 bg-card/60 p-1 backdrop-blur-sm">
             {(
               [
                 ["subjects", "Subjects"],
@@ -1611,7 +1611,7 @@ export function StudyPlannerPanel() {
                         className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
                           selectedSubjectId === s.id
                             ? "border-seafoam/40 bg-seafoam/10"
-                            : "border-border/70 bg-white/60 hover:bg-white"
+                            : "border-border/70 bg-card/60 hover:bg-card"
                         }`}
                         onClick={() => selectSubject(s.id)}
                       >
@@ -1862,7 +1862,7 @@ export function StudyPlannerPanel() {
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                             !editingSubject.tagId
                               ? "border-ink/30 bg-ink/5 text-ink"
-                              : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
+                              : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
                           }`}
                         >
                           None
@@ -1895,7 +1895,7 @@ export function StudyPlannerPanel() {
                               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                                 on
                                   ? "text-ink"
-                                  : "border-border/70 bg-white/50 text-muted-foreground hover:bg-white hover:text-ink"
+                                  : "border-border/70 bg-muted/50 text-muted-foreground hover:bg-card hover:text-ink"
                               }`}
                               style={
                                 on
@@ -1929,7 +1929,7 @@ export function StudyPlannerPanel() {
                     {editingSubject.resources.map((r) => (
                       <div
                         key={r.id}
-                        className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
+                        className="mt-3 rounded-lg border border-border/70 bg-background/80 p-3"
                       >
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_7rem_5rem_auto]">
                           <div>
@@ -2049,7 +2049,7 @@ export function StudyPlannerPanel() {
                     {(editingSubject.miscResources ?? []).map((m) => (
                       <div
                         key={m.id}
-                        className="mt-3 rounded-lg border border-border/70 bg-white/80 p-3"
+                        className="mt-3 rounded-lg border border-border/70 bg-background/80 p-3"
                       >
                         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto_auto]">
                           <div>
@@ -2407,7 +2407,7 @@ export function StudyPlannerPanel() {
                     {exportMenuOpen && plan.generatedSchedule ? (
                       <div
                         role="menu"
-                        className="absolute right-0 z-20 mt-1 min-w-[10.5rem] overflow-hidden rounded-md border border-border bg-white py-1 shadow-md"
+                        className="absolute right-0 z-20 mt-1 min-w-[10.5rem] overflow-hidden rounded-md border border-border bg-background py-1 shadow-md"
                       >
                         <button
                           type="button"
@@ -2442,7 +2442,7 @@ export function StudyPlannerPanel() {
                 </div>
               )}
               {!!plan.generatedSchedule?.clarifications?.length && (
-                <div className="mt-4 rounded-lg border border-border/70 bg-white/80 px-4 py-3">
+                <div className="mt-4 rounded-lg border border-border/70 bg-background/80 px-4 py-3">
                   <strong className="text-ink">Clarifications</strong>
                   <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-ink">
                     {plan.generatedSchedule.clarifications.map((q) => (
@@ -2474,8 +2474,8 @@ export function StudyPlannerPanel() {
                         key={day.date}
                         className={`rounded-lg border p-4 ${
                           day.sessions.length
-                            ? "border-border/70 bg-white/80"
-                            : "border-dashed border-border/50 bg-white/40"
+                            ? "border-border/70 bg-background/80"
+                            : "border-dashed border-border/50 bg-muted/40"
                         }`}
                       >
                         <button
@@ -2558,12 +2558,12 @@ export function StudyPlannerPanel() {
                                   setWeekDayDetailDate(cell.date);
                                 }
                               }}
-                              className={`min-h-24 cursor-pointer rounded-lg border p-2 text-left text-xs transition-colors hover:border-ink/30 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
+                              className={`min-h-24 cursor-pointer rounded-lg border p-2 text-left text-xs transition-colors hover:border-ink/30 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/30 ${
                                 selected
-                                  ? "border-ink/40 bg-white shadow-sm"
+                                  ? "border-ink/40 bg-background shadow-sm"
                                   : cell.sessions.length
-                                    ? "border-border/70 bg-white/80"
-                                    : "border-dashed border-border/50 bg-white/40 text-muted-foreground"
+                                    ? "border-border/70 bg-background/80"
+                                    : "border-dashed border-border/50 bg-muted/40 text-muted-foreground"
                               }`}
                             >
                               <strong className="block text-ink">
@@ -2697,7 +2697,7 @@ export function StudyPlannerPanel() {
                       role="dialog"
                       aria-modal="true"
                       aria-labelledby="week-day-detail-title"
-                      className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border/70 bg-white p-4 shadow-lg sm:p-5"
+                      className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl border border-border/70 bg-card p-4 shadow-lg sm:p-5"
                       onClick={(event) => event.stopPropagation()}
                     >
                       <div className="mb-3 flex items-start justify-between gap-3">

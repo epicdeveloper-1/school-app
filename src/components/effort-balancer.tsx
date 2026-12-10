@@ -82,13 +82,13 @@ function clientToSvg(
 }
 
 const fieldClass =
-  "w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
+  "w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-ink placeholder:text-muted-foreground";
 const labelClass =
   "mb-1 block text-xs font-medium tracking-wide text-muted-foreground uppercase";
 const btnClass =
-  "inline-flex items-center justify-center rounded-md border border-border bg-white px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50";
 const btnGhostClass =
-  "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-white/70 hover:text-ink";
+  "inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-card/70 hover:text-ink";
 const btnDangerClass =
   "inline-flex items-center justify-center rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -682,7 +682,7 @@ export function EffortBalancer({
                   className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-sm transition-colors ${
                     active
                       ? "border-ink bg-ink text-primary-foreground"
-                      : "border-border bg-white text-ink hover:bg-muted"
+                      : "border-border bg-background text-ink hover:bg-muted"
                   }`}
                   onClick={() => {
                     setSelectedSubjectId(s.id);
@@ -741,7 +741,7 @@ export function EffortBalancer({
 
           <div
             ref={chartScrollRef}
-            className="overflow-x-auto rounded-xl border border-border/70 bg-white/80 p-3"
+            className="overflow-x-auto rounded-xl border border-border/70 bg-background/80 p-3"
           >
             <svg
               ref={svgRef}
@@ -971,7 +971,7 @@ export function EffortBalancer({
           </div>
 
           {selectedDate && (
-            <div className="grid gap-4 rounded-xl border border-border/70 bg-white/70 p-4 sm:grid-cols-2">
+            <div className="grid gap-4 rounded-xl border border-border/70 bg-card/70 p-4 sm:grid-cols-2">
               <div>
                 <h3 className="m-0 text-base font-semibold text-ink">
                   {formatShort(selectedDate)}

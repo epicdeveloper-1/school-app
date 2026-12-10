@@ -35,7 +35,7 @@ export function RemindersSettingsPanel() {
       <HelperText className="mt-0.5 text-sm text-muted-foreground">
         How open reminders are organized on the reminders page.
       </HelperText>
-      <label className="mt-3 flex cursor-pointer gap-2.5 rounded-lg border border-border/60 bg-white/70 px-3 py-2.5 has-[:checked]:border-seafoam/50 has-[:checked]:bg-seafoam/5">
+      <label className="mt-3 flex cursor-pointer gap-2.5 rounded-lg border border-border/60 bg-card/70 px-3 py-2.5 has-[:checked]:border-seafoam/50 has-[:checked]:bg-seafoam/5">
         <input
           type="checkbox"
           checked={groupByTag}

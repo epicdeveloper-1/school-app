@@ -2633,7 +2633,7 @@ export function WeeklyStrategyBoard() {
             {plan.tags.map((tag) => (
               <span
                 key={tag}
-                className="rounded-md border border-border/80 bg-white/70 px-2.5 py-1 text-xs font-medium text-ink"
+                className="rounded-md border border-border/80 bg-card/70 px-2.5 py-1 text-xs font-medium text-ink"
               >
                 {tag}
               </span>
@@ -2680,7 +2680,7 @@ export function WeeklyStrategyBoard() {
         </div>
         {thisWeekOpen ? (
           weekDues.length === 0 ? (
-            <p className="rounded-xl border border-border/70 bg-white/65 px-4 py-3 text-sm text-muted-foreground backdrop-blur-sm">
+            <p className="rounded-xl border border-border/70 bg-card/65 px-4 py-3 text-sm text-muted-foreground backdrop-blur-sm">
               No dues this week. Add or edit dates in the calendar.
             </p>
           ) : (
@@ -2697,7 +2697,7 @@ export function WeeklyStrategyBoard() {
                   <li key={`${d.seriesId}:${d.instanceDate}`}>
                     <Link
                       href={calendarHrefForEvent(d.seriesId, d.instanceDate)}
-                      className="block rounded-xl border border-border/70 bg-white/65 px-4 py-3 backdrop-blur-sm transition-colors hover:border-seafoam/50"
+                      className="block rounded-xl border border-border/70 bg-card/65 px-4 py-3 backdrop-blur-sm transition-colors hover:border-seafoam/50"
                     >
                       <p
                         className="text-xs font-semibold tracking-wider uppercase"
@@ -2782,7 +2782,7 @@ export function WeeklyStrategyBoard() {
             return (
               <div
                 key={day.key}
-                className="relative z-0 flex min-w-0 flex-col rounded-2xl border border-border/70 bg-white/65 p-4 backdrop-blur-sm transition-colors hover:border-seafoam/40 has-[[aria-expanded=true]]:z-50"
+                className="relative z-0 flex min-w-0 flex-col rounded-2xl border border-border/70 bg-card/65 p-4 backdrop-blur-sm transition-colors hover:border-seafoam/40 has-[[aria-expanded=true]]:z-50"
               >
                 <div className="mb-3 flex items-start gap-2">
                   <h4 className="min-w-0 flex-1 font-heading text-lg font-semibold text-ink">
@@ -3389,7 +3389,7 @@ export function WeeklyStrategyBoard() {
                                     }
                                   }}
                                   aria-label="Edit box text"
-                                  className="h-7 min-w-0 flex-1 basis-28 bg-white/90 text-sm"
+                                  className="h-7 min-w-0 flex-1 basis-28 bg-background/90 text-sm"
                                 />
                                 <EditingTimeChip
                                   time={editingTask.time}
@@ -3649,7 +3649,7 @@ export function WeeklyStrategyBoard() {
                                   }
                                 }}
                                 aria-label="Edit box text"
-                                className="h-7 min-w-0 flex-1 basis-28 bg-white/90 text-sm"
+                                className="h-7 min-w-0 flex-1 basis-28 bg-background/90 text-sm"
                               />
                               <EditingTimeChip
                                 time={editingTask.time}
@@ -3854,7 +3854,7 @@ export function WeeklyStrategyBoard() {
                     }}
                     placeholder="Add box"
                     title="Shift+Enter adds a sub-box under the last box"
-                    className="h-8 min-w-0 flex-1 basis-28 bg-white/80"
+                    className="h-8 min-w-0 flex-1 basis-28 bg-background/80"
                   />
                   {draftTimes[day.key] ? (
                     <button
@@ -3965,7 +3965,7 @@ export function WeeklyStrategyBoard() {
         </button>
         {missedOpen ? (
           missedBoxes.length === 0 ? (
-            <p className="rounded-xl border border-border/70 bg-white/65 px-4 py-3 text-sm text-muted-foreground backdrop-blur-sm">
+            <p className="rounded-xl border border-border/70 bg-card/65 px-4 py-3 text-sm text-muted-foreground backdrop-blur-sm">
               No missed boxes from past days or weeks.
             </p>
           ) : (
@@ -4003,7 +4003,7 @@ export function WeeklyStrategyBoard() {
                     onContextMenu={(event) =>
                       openBoxMenu(event, day, row, missedWeek)
                     }
-                    className="flex items-start gap-3 rounded-xl border border-border/70 bg-white/65 px-4 py-3 backdrop-blur-sm"
+                    className="flex items-start gap-3 rounded-xl border border-border/70 bg-card/65 px-4 py-3 backdrop-blur-sm"
                   >
                     {showMissedSubs ? (
                       <SubBoxToggle

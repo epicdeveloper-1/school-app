@@ -19,6 +19,7 @@ import { reloadRemindersGroupByTagFromDisk } from "./reminders-display";
 import { reloadCalendarWeekStartFromDisk } from "./calendar-week-start";
 import { reloadCs234ChecklistFromDisk } from "./cs234-checklist";
 import { reloadHideHelperDescriptionsFromDisk } from "./hide-helper-descriptions";
+import { reloadThemePreferenceFromDisk } from "./theme-preference";
 import { readStorage, writeStorage } from "./storage";
 import { reloadDueEventsStoreFromDisk } from "./due-events";
 import { reloadRecurringTodosStoreFromDisk } from "./recurring-todos";
@@ -46,6 +47,7 @@ export async function reloadAllAppDataStores(): Promise<void> {
   await reloadBoardCompletedDisplayFromDisk();
   await reloadRemindersGroupByTagFromDisk();
   await reloadHideHelperDescriptionsFromDisk();
+  await reloadThemePreferenceFromDisk();
   await reloadCs234ChecklistFromDisk();
   await reloadStudyPlannerStoreFromDisk();
   if (typeof window !== "undefined") {

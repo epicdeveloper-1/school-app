@@ -145,7 +145,7 @@ function ReminderRow({
                 onCancel();
               }
             }}
-            className="min-h-7 max-h-48 min-w-0 flex-1 basis-28 resize-none bg-white/90 py-1 text-sm leading-snug"
+            className="min-h-7 max-h-48 min-w-0 flex-1 basis-28 resize-none bg-background/90 py-1 text-sm leading-snug"
             aria-label="Edit reminder"
           />
           <BoxTagPicker
@@ -355,7 +355,7 @@ export function RemindersPanel() {
   void pinTick;
 
   const listClassName =
-    "divide-y divide-border/50 rounded-xl border border-border/70 bg-white/50 px-2 py-1 backdrop-blur-sm";
+    "divide-y divide-border/50 rounded-xl border border-border/70 bg-muted/50 px-2 py-1 backdrop-blur-sm";
 
   function renderRow(reminder: Reminder) {
     return (
@@ -471,7 +471,7 @@ export function RemindersPanel() {
           placeholder="New reminder…"
           aria-label="New reminder"
           title="Enter adds; Shift+Enter for a new line"
-          className="min-h-9 max-h-48 min-w-0 flex-1 basis-40 resize-none bg-white/90 py-1.5 text-sm leading-snug"
+          className="min-h-9 max-h-48 min-w-0 flex-1 basis-40 resize-none bg-background/90 py-1.5 text-sm leading-snug"
         />
         <BoxTagPicker
           tags={draftTags}
@@ -497,7 +497,7 @@ export function RemindersPanel() {
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">Sort</span>
           <div
-            className="flex rounded-lg border border-border/70 bg-white/70 p-0.5"
+            className="flex rounded-lg border border-border/70 bg-card/70 p-0.5"
             role="group"
             aria-label="Sort reminders by date created"
           >
@@ -542,7 +542,7 @@ export function RemindersPanel() {
             <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
             Completed ({completed.length})
           </summary>
-          <ul className="mt-2 divide-y divide-border/40 rounded-xl border border-border/50 bg-white/30 px-2 py-1">
+          <ul className="mt-2 divide-y divide-border/40 rounded-xl border border-border/50 bg-muted/30 px-2 py-1">
             {completed.map(renderRow)}
           </ul>
         </details>
