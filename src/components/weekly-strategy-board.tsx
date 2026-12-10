@@ -12,6 +12,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   Plus,
   ChevronDown,
@@ -137,6 +138,8 @@ import {
   listDueEvents,
   overlayBoxesForWeek,
   peekBoxDone,
+  deleteDueEvent,
+  excludeEventOccurrence,
   peekDueEvents,
   saveDueEvent,
   saveDueEventOccurrenceOverride,
@@ -492,12 +495,15 @@ function boxActionState(row: DayBoardRow): {
     };
   }
   if (row.kind === "event") {
+    const appear = row.item.sourceRuleId === "appear";
     return {
       canTime: true,
-      canTags: row.item.sourceRuleId !== "appear",
+      canTags: !appear,
       time: timeFromClock(row.item.startTime, row.item.endTime),
       tags: normalizeTaskTags(row.item.tags),
-      scopeNote: "Saves on the calendar box for every week.",
+      scopeNote: appear
+        ? "Time edits apply to this occurrence only."
+        : "Saves on the calendar box for every week.",
     };
   }
   if (row.kind === "study") {
@@ -1276,6 +1282,58 @@ export function WeeklyStrategyBoard() {
     setEditingTask((cur) => (cur?.day === day && cur.id === id ? null : cur));
   }
 
+  /** Hide this week / occurrence only — does not delete the series or template. */
+  function removeRecurringInstance(
+    row: DayBoardRow,
+    day: DayKey,
+    explicitWeek?: string,
+  ) {
+    if (row.kind === "routine") {
+      const writeWeek = explicitWeek ?? weekOf;
+      void saveRecurringTodoWeekOverride(row.item.todoId, writeWeek, {
+        skip: true,
+        day,
+      });
+      setEditingTask((cur) =>
+        cur?.id === row.item.id && cur.source === "routine" ? null : cur,
+      );
+      return;
+    }
+    if (row.kind === "event" && row.item.sourceRuleId === "appear") {
+      const event = peekDueEvents().find(
+        (entry) => entry.id === row.item.sourceEventId,
+      );
+      if (!event) return;
+      const naturalDate = row.item.naturalDate ?? row.item.instanceDate;
+      if (event.recurrence) {
+        void excludeEventOccurrence(event.id, naturalDate);
+      } else {
+        void deleteDueEvent(event.id);
+      }
+    }
+  }
+
+  function canRemoveRecurringInstance(row: DayBoardRow): boolean {
+    if (row.kind === "routine") return true;
+    return row.kind === "event" && row.item.sourceRuleId === "appear";
+  }
+
+  function removeRecurringInstanceLabel(row: DayBoardRow): string {
+    if (row.kind === "routine") return "Remove this week";
+    return "Remove this occurrence";
+  }
+
+  function clearDraftComposer(day: DayKey) {
+    setDrafts((d) => ({ ...d, [day]: "" }));
+    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
+    setDraftTags((d) => ({ ...d, [day]: [] }));
+    setDraftTimes((d) => ({ ...d, [day]: null }));
+    setDraftEstimates((d) => ({ ...d, [day]: null }));
+    setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
+    timeChipUndoRef.current = null;
+    durationChipUndoRef.current = null;
+  }
+
   function addTask(day: DayKey) {
     const resolvedTime = resolveBoxTime(
       draftsLiveRef.current[day],
@@ -1305,18 +1363,14 @@ export function WeeklyStrategyBoard() {
         ? { estimateMinutes }
         : {}),
     };
+    // Clear the composer before the new box paints so Enter doesn't flash stale text.
+    flushSync(() => {
+      clearDraftComposer(day);
+    });
     updatePlan((prev) => ({
       ...prev,
       days: { ...prev.days, [day]: [...prev.days[day], item] },
     }));
-    setDrafts((d) => ({ ...d, [day]: "" }));
-    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
-    setDraftTags((d) => ({ ...d, [day]: [] }));
-    setDraftTimes((d) => ({ ...d, [day]: null }));
-    setDraftEstimates((d) => ({ ...d, [day]: null }));
-    setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
-    timeChipUndoRef.current = null;
-    durationChipUndoRef.current = null;
   }
 
   function toggleTask(day: DayKey, id: string, targetWeek = plan?.weekOf) {
@@ -1759,13 +1813,16 @@ export function WeeklyStrategyBoard() {
       addTask(day);
       return;
     }
-    addSubBox(weekOf, boardRowId(parent), resolved.text.trim(), parent);
-    setDrafts((current) => ({ ...current, [day]: "" }));
-    draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
-    setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
-    timeChipUndoRef.current = null;
-    durationChipUndoRef.current = null;
-    tagChipUndoRef.current = null;
+    const subText = resolved.text.trim();
+    flushSync(() => {
+      setDrafts((current) => ({ ...current, [day]: "" }));
+      draftsLiveRef.current = { ...draftsLiveRef.current, [day]: "" };
+      setDraftSyncNonce((n) => ({ ...n, [day]: n[day] + 1 }));
+      timeChipUndoRef.current = null;
+      durationChipUndoRef.current = null;
+      tagChipUndoRef.current = null;
+    });
+    addSubBox(weekOf, boardRowId(parent), subText, parent);
   }
 
   function setOwnedBoxText(day: DayKey, row: DayBoardRow, text: string) {
@@ -3119,6 +3176,17 @@ export function WeeklyStrategyBoard() {
                               >
                                 Remove
                               </button>
+                            ) : row.item.sourceRuleId === "appear" ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeRecurringInstance(row, day.key)
+                                }
+                                title="Remove this occurrence only"
+                                className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
+                              >
+                                Remove
+                              </button>
                             ) : (
                               <RemoveSlotSpacer />
                             )}
@@ -3562,7 +3630,16 @@ export function WeeklyStrategyBoard() {
                                 Remove
                               </button>
                             ) : (
-                              <RemoveSlotSpacer />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  removeRecurringInstance(row, day.key)
+                                }
+                                title="Remove this week only"
+                                className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:text-destructive"
+                              >
+                                Remove
+                              </button>
                             )}
                           </BoardRowLi>
                         );
@@ -4213,6 +4290,17 @@ export function WeeklyStrategyBoard() {
                   openBoxLink(menuRow, boxMenu.viewDay, boxMenu.viewWeek)
               : undefined
           }
+          onRemoveInstance={
+            canRemoveRecurringInstance(menuRow)
+              ? () =>
+                  removeRecurringInstance(
+                    menuRow,
+                    boxMenu.viewDay,
+                    boxMenu.viewWeek,
+                  )
+              : undefined
+          }
+          removeInstanceLabel={removeRecurringInstanceLabel(menuRow)}
           onClose={closeBoxMenu}
         />
       ) : null}

@@ -2040,6 +2040,7 @@ export function DueCalendar() {
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void handleRemoveOccurrence()}
                     disabled={saving}
+                    title="Hide only this date — the rest of the series stays"
                   >
                     Remove this occurrence
                   </Button>

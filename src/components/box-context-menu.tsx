@@ -15,6 +15,7 @@ import {
   Hourglass,
   Link2,
   Tags,
+  Trash2,
 } from "lucide-react";
 import { BoxTagList } from "@/components/box-tag-picker";
 import { Input } from "@/components/ui/input";
@@ -45,6 +46,9 @@ type BoxContextMenuProps = {
   onAddSubBox?: () => void;
   /** Link every character in the box that is not already a link. */
   onAddLink?: () => void;
+  /** Hide this week / occurrence only — leaves the series or template intact. */
+  onRemoveInstance?: () => void;
+  removeInstanceLabel?: string;
   onClose: () => void;
 };
 
@@ -69,6 +73,8 @@ export function BoxContextMenu({
   onTags,
   onAddSubBox,
   onAddLink,
+  onRemoveInstance,
+  removeInstanceLabel = "Remove this occurrence",
   onClose,
 }: BoxContextMenuProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -199,6 +205,16 @@ export function BoxContextMenu({
               onClick={() => {
                 holdThroughScroll();
                 setPanel("tags");
+              }}
+            />
+          )}
+          {onRemoveInstance && (
+            <MenuItem
+              icon={<Trash2 className="size-3.5" />}
+              label={removeInstanceLabel}
+              onClick={() => {
+                onRemoveInstance();
+                onClose();
               }}
             />
           )}
