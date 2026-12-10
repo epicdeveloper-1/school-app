@@ -355,7 +355,7 @@ export function RemindersPanel() {
   void pinTick;
 
   const listClassName =
-    "divide-y divide-border/50 rounded-xl border border-border/70 bg-muted/50 px-2 py-1 backdrop-blur-sm";
+    "divide-y divide-border/50 rounded-xl border border-border/70 bg-card/65 px-2 py-1 backdrop-blur-sm";
 
   function renderRow(reminder: Reminder) {
     return (
@@ -542,7 +542,7 @@ export function RemindersPanel() {
             <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
             Completed ({completed.length})
           </summary>
-          <ul className="mt-2 divide-y divide-border/40 rounded-xl border border-border/50 bg-muted/30 px-2 py-1">
+          <ul className="mt-2 divide-y divide-border/40 rounded-xl border border-border/50 bg-card/50 px-2 py-1">
             {completed.map(renderRow)}
           </ul>
         </details>
