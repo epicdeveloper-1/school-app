@@ -1552,10 +1552,13 @@ export function WeeklyStrategyBoard() {
     durationChipUndoRef.current = null;
     tagChipUndoRef.current = null;
     setEditingTask((cur) => {
-      if (!cur?.time) return cur;
+      if (!cur) return cur;
       const live = editingTaskRef.current;
       const base = live && live.id === cur.id ? live : cur;
-      const label = formatTimeRange(base.time!.startTime, base.time!.endTime);
+      // Live ref can already have cleared time while React state still has it.
+      const time = base.time ?? cur.time;
+      if (!time) return cur;
+      const label = formatTimeRange(time.startTime, time.endTime);
       if (!label) return cur;
       const chunk = `(${label})`;
       const value = base.value.trim()
