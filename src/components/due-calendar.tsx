@@ -130,7 +130,7 @@ function emptyDraft(date: string): Draft {
     course: OTHER_COURSE,
     startTime: "",
     endTime: "",
-    appearOnBoard: false,
+    appearOnBoard: true,
     weekly: false,
     custom: false,
     until: "",
