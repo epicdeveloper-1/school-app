@@ -32,10 +32,18 @@ export type RecurringTodoBox = {
   endTime?: string;
 };
 
+export type RecurringTodoWeekOverride = Partial<
+  Pick<RecurringTodo, "text" | "tags" | "day" | "startTime" | "endTime">
+> & {
+  skip?: boolean;
+};
+
 export type RecurringTodosStore = {
   todos: RecurringTodo[];
   /** `${todoId}:${weekOf}` → done */
   doneByWeek: Record<string, boolean>;
+  /** `${todoId}:${weekOf}` → this-week-only field overrides */
+  overrides?: Record<string, RecurringTodoWeekOverride>;
   seedVersion?: number;
 };
 
@@ -127,6 +135,7 @@ function migrateStore(store: RecurringTodosStore): RecurringTodosStore {
   return {
     todos,
     doneByWeek: store.doneByWeek ?? {},
+    overrides: store.overrides ?? {},
     seedVersion: Math.max(version, RECURRING_TODOS_SEED_VERSION),
   };
 }
@@ -147,8 +156,52 @@ function emptyStore(): RecurringTodosStore {
   return {
     todos: [],
     doneByWeek: {},
+    overrides: {},
     seedVersion: RECURRING_TODOS_SEED_VERSION,
   };
+}
+
+function weekOverrideKey(todoId: string, weekOf: string): string {
+  return `${todoId}:${weekOf}`;
+}
+
+function normalizeWeekOverride(raw: unknown): RecurringTodoWeekOverride | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as RecurringTodoWeekOverride;
+  const text = typeof v.text === "string" ? v.text : undefined;
+  const day =
+    typeof v.day === "string" && DAY_KEYS.includes(v.day as DayKey)
+      ? (v.day as DayKey)
+      : undefined;
+  const tags = Array.isArray(v.tags)
+    ? normalizeTaskTags(v.tags)
+    : undefined;
+  const startTime = normalizeOptionalTime(v.startTime);
+  const endTime = normalizeOptionalTime(v.endTime);
+  const skip = v.skip === true ? true : undefined;
+  if (!text && !day && !tags?.length && !startTime && !endTime && !skip) {
+    return null;
+  }
+  return {
+    ...(text ? { text } : {}),
+    ...(day ? { day } : {}),
+    ...(tags && tags.length > 0 ? { tags } : {}),
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(skip ? { skip: true } : {}),
+  };
+}
+
+function normalizeWeekOverrides(
+  raw: unknown,
+): Record<string, RecurringTodoWeekOverride> {
+  if (!raw || typeof raw !== "object") return {};
+  const out: Record<string, RecurringTodoWeekOverride> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const normalized = normalizeWeekOverride(value);
+    if (normalized) out[key] = normalized;
+  }
+  return out;
 }
 
 function parseDoneByWeek(raw: string | null): Record<string, boolean> {
@@ -186,6 +239,7 @@ async function readStoreFromDisk(): Promise<RecurringTodosStore> {
             .map(normalizeTodo)
             .filter((t): t is RecurringTodo => !!t),
           doneByWeek,
+          overrides: normalizeWeekOverrides(parsed.overrides),
           seedVersion: parsed.seedVersion ?? 1,
         });
       }
@@ -196,12 +250,14 @@ async function readStoreFromDisk(): Promise<RecurringTodosStore> {
   return {
     todos: buildRecurringTodoSeed(),
     doneByWeek: separateDone,
+    overrides: {},
     seedVersion: RECURRING_TODOS_SEED_VERSION,
   };
 }
 
 type TodosBlob = {
   todos: RecurringTodo[];
+  overrides?: Record<string, RecurringTodoWeekOverride>;
   seedVersion?: number;
 };
 
@@ -213,6 +269,9 @@ async function persistTodos(): Promise<void> {
   if (!memoryStore) return;
   const blob: TodosBlob = {
     todos: memoryStore.todos,
+    ...(memoryStore.overrides && Object.keys(memoryStore.overrides).length > 0
+      ? { overrides: memoryStore.overrides }
+      : {}),
     seedVersion: memoryStore.seedVersion,
   };
   await writeStorage(RECURRING_TODOS_STORAGE_KEY, JSON.stringify(blob));
@@ -274,24 +333,57 @@ export function overlayRecurringTodosForWeek(
   todos: readonly RecurringTodo[],
   weekOf: string,
   doneByWeek: Record<string, boolean> = memoryStore?.doneByWeek ?? {},
+  overrides: Record<string, RecurringTodoWeekOverride> =
+    memoryStore?.overrides ?? {},
 ): Record<DayKey, RecurringTodoBox[]> {
   const result = Object.fromEntries(
     DAY_KEYS.map((k) => [k, [] as RecurringTodoBox[]]),
   ) as Record<DayKey, RecurringTodoBox[]>;
 
   for (const todo of todos) {
-    const key = `${todo.id}:${weekOf}`;
-    result[todo.day].push({
+    const key = weekOverrideKey(todo.id, weekOf);
+    const ov = overrides[key];
+    if (ov?.skip) continue;
+    const day = ov?.day ?? todo.day;
+    const text = ov?.text ?? todo.text;
+    const tags = ov?.tags ? normalizeTaskTags(ov.tags) : normalizeTaskTags(todo.tags);
+    const startTime = normalizeOptionalTime(ov?.startTime) ?? todo.startTime;
+    const endTime = normalizeOptionalTime(ov?.endTime) ?? todo.endTime;
+    result[day].push({
       id: `rtbox:${todo.id}:${weekOf}`,
-      text: todo.text,
-      tags: normalizeTaskTags(todo.tags),
+      text,
+      tags,
       done: !!doneByWeek[key],
       todoId: todo.id,
-      ...(todo.startTime ? { startTime: todo.startTime } : {}),
-      ...(todo.endTime ? { endTime: todo.endTime } : {}),
+      ...(startTime ? { startTime } : {}),
+      ...(endTime ? { endTime } : {}),
     });
   }
   return result;
+}
+
+export async function saveRecurringTodoWeekOverride(
+  todoId: string,
+  weekOf: string,
+  patch: RecurringTodoWeekOverride,
+): Promise<void> {
+  if (typeof window === "undefined") return;
+  if (!memoryStore) await initRecurringTodosStore();
+  if (!memoryStore) return;
+  const key = weekOverrideKey(todoId, weekOf);
+  const merged = normalizeWeekOverride({
+    ...memoryStore.overrides?.[key],
+    ...patch,
+  });
+  const overrides = { ...(memoryStore.overrides ?? {}) };
+  if (merged) {
+    overrides[key] = merged;
+  } else {
+    delete overrides[key];
+  }
+  memoryStore.overrides = overrides;
+  await persistTodos();
+  notify();
 }
 
 export async function toggleRecurringTodo(

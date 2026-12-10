@@ -194,10 +194,24 @@ export async function purgeTagFromAllData(tagId: BoxTag): Promise<void> {
       ...t,
       tags: stripTag(t.tags, tagId),
     }));
+    const overrides = recurring.overrides
+      ? Object.fromEntries(
+          Object.entries(recurring.overrides).map(([key, ov]) => [
+            key,
+            {
+              ...ov,
+              ...(ov.tags ? { tags: stripTag(ov.tags, tagId) } : {}),
+            },
+          ]),
+        )
+      : undefined;
     await writeStorage(
       RECURRING_TODOS_STORAGE_KEY,
       JSON.stringify({
         todos,
+        ...(overrides && Object.keys(overrides).length > 0
+          ? { overrides }
+          : {}),
         seedVersion: recurring.seedVersion,
       }),
     );

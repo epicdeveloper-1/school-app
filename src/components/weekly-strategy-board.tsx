@@ -139,6 +139,7 @@ import {
   peekBoxDone,
   peekDueEvents,
   saveDueEvent,
+  saveDueEventOccurrenceOverride,
   subscribeDueEvents,
   todayDateString,
   toggleEventBox,
@@ -150,7 +151,7 @@ import {
   listRecurringTodos,
   overlayRecurringTodosForWeek,
   peekRecurringTodos,
-  saveRecurringTodo,
+  saveRecurringTodoWeekOverride,
   subscribeRecurringTodos,
   toggleRecurringTodo,
 } from "@/lib/recurring-todos";
@@ -1377,6 +1378,7 @@ export function WeeklyStrategyBoard() {
       tags: normalizeTaskTags(item.tags),
       source: "routine",
       todoId: item.todoId,
+      sourceWeekOf: weekOf,
       time: timeFromClock(item.startTime, item.endTime),
       estimateMinutes:
         estimateMinutes && estimateMinutes > 0 ? estimateMinutes : null,
@@ -1404,12 +1406,10 @@ export function WeeklyStrategyBoard() {
     if (!text && tags.length === 0 && !time && !estimateMinutes) return;
 
     if (cur.source === "routine" && cur.todoId) {
-      const existing = peekRecurringTodos().find((t) => t.id === cur.todoId);
-      void saveRecurringTodo({
-        id: cur.todoId,
+      void saveRecurringTodoWeekOverride(cur.todoId, cur.sourceWeekOf ?? weekOf, {
         text: text || "Untitled",
         tags,
-        day: existing?.day ?? cur.day,
+        day: cur.day,
         ...(time ? clockFields(time) : {}),
       });
       setOverlayEstimate(
@@ -1697,18 +1697,14 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = peekRecurringTodos().find(
-        (todo) => todo.id === row.item.todoId,
+      void saveRecurringTodoWeekOverride(
+        row.item.todoId,
+        weekOf,
+        {
+          text: text.trim() || row.item.text,
+          day,
+        },
       );
-      if (!existing) return;
-      void saveRecurringTodo({
-        id: existing.id,
-        text: text.trim() || existing.text,
-        tags: existing.tags,
-        day: existing.day,
-        ...(existing.startTime ? { startTime: existing.startTime } : {}),
-        ...(existing.endTime ? { endTime: existing.endTime } : {}),
-      });
       return;
     }
     if (row.kind === "reminder") {
@@ -1757,19 +1753,11 @@ export function WeeklyStrategyBoard() {
     }
 
     if (row.kind === "routine") {
-      const existing = peekRecurringTodos().find(
-        (todo) => todo.id === row.item.todoId,
-      );
-      if (!existing) return;
-      const next = linkUnlinkedText(existing.text, href);
-      if (!next || next === existing.text) return;
-      void saveRecurringTodo({
-        id: existing.id,
-        text: next.trim() || existing.text,
-        tags: existing.tags,
-        day: existing.day,
-        ...(existing.startTime ? { startTime: existing.startTime } : {}),
-        ...(existing.endTime ? { endTime: existing.endTime } : {}),
+      const next = linkUnlinkedText(row.item.text, href);
+      if (!next || next === row.item.text) return;
+      void saveRecurringTodoWeekOverride(row.item.todoId, week, {
+        text: next.trim() || row.item.text,
+        day,
       });
       return;
     }
@@ -2313,8 +2301,8 @@ export function WeeklyStrategyBoard() {
     if (!event) return;
     if (item.sourceRuleId === "appear") {
       if (patch.time === undefined) return;
-      void saveDueEvent({
-        ...event,
+      const naturalDate = item.naturalDate ?? item.instanceDate;
+      void saveDueEventOccurrenceOverride(event.id, naturalDate, {
         startTime: patch.time?.startTime,
         endTime: patch.time?.endTime,
       });
@@ -2371,15 +2359,9 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = peekRecurringTodos().find(
-        (todo) => todo.id === row.item.todoId,
-      );
-      if (!existing) return;
-      void saveRecurringTodo({
-        id: existing.id,
-        text: existing.text,
-        tags: existing.tags,
-        day: existing.day,
+      const writeWeek = explicitWeek ?? weekOf;
+      void saveRecurringTodoWeekOverride(row.item.todoId, writeWeek, {
+        day,
         ...(time ? clockFields(time) : {}),
       });
       mirrorEditing(row.item.id, { time });
@@ -2413,17 +2395,10 @@ export function WeeklyStrategyBoard() {
       return;
     }
     if (row.kind === "routine") {
-      const existing = peekRecurringTodos().find(
-        (todo) => todo.id === row.item.todoId,
-      );
-      if (!existing) return;
-      void saveRecurringTodo({
-        id: existing.id,
-        text: existing.text,
+      const writeWeek = explicitWeek ?? weekOf;
+      void saveRecurringTodoWeekOverride(row.item.todoId, writeWeek, {
         tags: nextTags,
-        day: existing.day,
-        ...(existing.startTime ? { startTime: existing.startTime } : {}),
-        ...(existing.endTime ? { endTime: existing.endTime } : {}),
+        day,
       });
       mirrorEditing(row.item.id, { tags: nextTags });
       return;

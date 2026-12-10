@@ -69,6 +69,17 @@ export type CustomRecurrence = {
 
 export type EventRecurrence = WeeklyRecurrence | CustomRecurrence;
 
+/** Per recurrence-slot changes keyed by that slot's YYYY-MM-DD (not the moved display date). */
+export type OccurrenceOverride = {
+  startTime?: string;
+  endTime?: string;
+  title?: string;
+  /** Move this occurrence to another calendar day. */
+  date?: string;
+  /** Omit the default generated instance for this slot. */
+  skip?: boolean;
+};
+
 export type DueEvent = {
   id: string;
   title: string;
@@ -95,6 +106,8 @@ export type DueEvent = {
   recurrence?: EventRecurrence | null;
   /** Instance dates removed from a series (YYYY-MM-DD). */
   excludedDates?: string[];
+  /** Recurrence-slot overrides (keys are natural occurrence dates). */
+  occurrenceOverrides?: Record<string, OccurrenceOverride>;
   /** Append 1, 2, 3… to titles of kept series instances. */
   autoNumber?: boolean;
 };
@@ -105,6 +118,8 @@ export type DueEventInstance = DueEvent & {
   /** Inclusive end of this occurrence's span. */
   instanceEndDate: string;
   seriesId: string;
+  /** Recurrence slot date (override map key); equals instanceDate when not moved. */
+  naturalDate: string;
   /** 1-based ordinal when autoNumber is on. */
   occurrenceNumber?: number;
 };
@@ -135,6 +150,8 @@ export type EventBoardBox = {
   sourceRuleId: string;
   /** Instance date of the event that produced this box. */
   instanceDate: string;
+  /** Recurrence slot date for per-occurrence edits. */
+  naturalDate?: string;
   startTime?: string;
   endTime?: string;
   /** Default duration from the placement rule (minutes). */
@@ -385,6 +402,84 @@ export function mergeExcludedDates(
   return normalizeExcludedDates([...(existing ?? []), ...extra]);
 }
 
+function normalizeOccurrenceOverride(raw: unknown): OccurrenceOverride | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = raw as OccurrenceOverride;
+  const startTime = normalizeOptionalTime(v.startTime);
+  const endTime = normalizeOptionalTime(v.endTime);
+  const title = typeof v.title === "string" ? v.title : undefined;
+  const date = typeof v.date === "string" && DATE_RE.test(v.date) ? v.date : undefined;
+  const skip = v.skip === true ? true : undefined;
+  if (!startTime && !endTime && !title && !date && !skip) return null;
+  return {
+    ...(startTime ? { startTime } : {}),
+    ...(endTime ? { endTime } : {}),
+    ...(title ? { title } : {}),
+    ...(date ? { date } : {}),
+    ...(skip ? { skip: true } : {}),
+  };
+}
+
+function normalizeOccurrenceOverrides(
+  raw: unknown,
+): Record<string, OccurrenceOverride> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, OccurrenceOverride> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!DATE_RE.test(key)) continue;
+    const normalized = normalizeOccurrenceOverride(value);
+    if (normalized) out[key] = normalized;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function occurrenceOverrideFor(
+  event: DueEvent,
+  naturalDate: string,
+): OccurrenceOverride | undefined {
+  return event.occurrenceOverrides?.[naturalDate];
+}
+
+function pushExpandedInstance(
+  out: DueEventInstance[],
+  event: DueEvent,
+  naturalDate: string,
+  numbered: { title?: string; occurrenceNumber?: number },
+  spanDays: number,
+  slotTimes?: { startTime?: string; endTime?: string },
+  override?: OccurrenceOverride,
+): void {
+  if (override?.skip) return;
+  const instanceDate =
+    override?.date && DATE_RE.test(override.date) ? override.date : naturalDate;
+  const instEnd = instanceEndFor(instanceDate, spanDays);
+  const base: DueEventInstance = {
+    ...event,
+    ...numbered,
+    date: instanceDate,
+    instanceDate,
+    instanceEndDate: instEnd,
+    seriesId: event.id,
+    naturalDate,
+  };
+  if (override?.title) base.title = override.title;
+  const startTime =
+    normalizeOptionalTime(override?.startTime) ??
+    normalizeOptionalTime(slotTimes?.startTime) ??
+    normalizeOptionalTime(event.startTime);
+  const endTime =
+    normalizeOptionalTime(override?.endTime) ??
+    normalizeOptionalTime(slotTimes?.endTime) ??
+    normalizeOptionalTime(event.endTime);
+  if (startTime) base.startTime = startTime;
+  else delete base.startTime;
+  if (endTime) base.endTime = endTime;
+  else delete base.endTime;
+  if (spanDays > 0) base.endDate = instEnd;
+  else delete base.endDate;
+  out.push(base);
+}
+
 /** Tuesday of reading week (weekly Tue quizzes skip by default). */
 export function readingWeekQuizTuesday(): string {
   return addDays(READING_WEEK_OF, 1);
@@ -420,16 +515,15 @@ export function expandEventInstances(
 
     if (!recurrence) {
       if (!excluded.has(event.date)) {
-        const instEnd = instanceEndFor(event.date, spanDays);
-        const base: DueEventInstance = {
-          ...event,
-          instanceDate: event.date,
-          instanceEndDate: instEnd,
-          seriesId: event.id,
-        };
-        if (endDate) base.endDate = endDate;
-        else delete base.endDate;
-        out.push(base);
+        pushExpandedInstance(
+          out,
+          event,
+          event.date,
+          {},
+          spanDays,
+          undefined,
+          occurrenceOverrideFor(event, event.date),
+        );
       }
       continue;
     }
@@ -440,6 +534,8 @@ export function expandEventInstances(
       let ordinal = 0;
       for (const slot of slots) {
         if (excluded.has(slot.date)) continue;
+        const override = occurrenceOverrideFor(event, slot.date);
+        if (override?.skip) continue;
         ordinal += 1;
         const numbered = event.autoNumber
           ? {
@@ -447,21 +543,18 @@ export function expandEventInstances(
               occurrenceNumber: ordinal,
             }
           : {};
-        const instEnd = instanceEndFor(slot.date, spanDays);
-        const base: DueEventInstance = {
-          ...event,
-          ...numbered,
-          date: slot.date,
-          instanceDate: slot.date,
-          instanceEndDate: instEnd,
-          seriesId: event.id,
-        };
-        // Per-slot times override the series defaults when provided.
-        if (slot.startTime) base.startTime = slot.startTime;
-        if (slot.endTime) base.endTime = slot.endTime;
-        if (spanDays > 0) base.endDate = instEnd;
-        else delete base.endDate;
-        out.push(base);
+        pushExpandedInstance(
+          out,
+          event,
+          slot.date,
+          numbered,
+          spanDays,
+          {
+            ...(slot.startTime ? { startTime: slot.startTime } : {}),
+            ...(slot.endTime ? { endTime: slot.endTime } : {}),
+          },
+          override,
+        );
       }
       continue;
     }
@@ -477,25 +570,25 @@ export function expandEventInstances(
     while (cursor <= until && guard < 80) {
       guard += 1;
       if (!excluded.has(cursor)) {
-        ordinal += 1;
-        const numbered = event.autoNumber
-          ? {
-              title: `${masterTitle} ${ordinal}`,
-              occurrenceNumber: ordinal,
-            }
-          : {};
-        const instEnd = instanceEndFor(cursor, spanDays);
-        const base: DueEventInstance = {
-          ...event,
-          ...numbered,
-          date: cursor,
-          instanceDate: cursor,
-          instanceEndDate: instEnd,
-          seriesId: event.id,
-        };
-        if (spanDays > 0) base.endDate = instEnd;
-        else delete base.endDate;
-        out.push(base);
+        const override = occurrenceOverrideFor(event, cursor);
+        if (!override?.skip) {
+          ordinal += 1;
+          const numbered = event.autoNumber
+            ? {
+                title: `${masterTitle} ${ordinal}`,
+                occurrenceNumber: ordinal,
+              }
+            : {};
+          pushExpandedInstance(
+            out,
+            event,
+            cursor,
+            numbered,
+            spanDays,
+            undefined,
+            override,
+          );
+        }
       }
       cursor = addDays(cursor, 7 * interval);
     }
@@ -637,6 +730,9 @@ function normalizeDueEvent(value: unknown): DueEvent | null {
     : undefined;
   const recurrence = normalizeRecurrence(v.recurrence);
   const excludedDates = normalizeExcludedDates(v.excludedDates);
+  const occurrenceOverrides = normalizeOccurrenceOverrides(
+    v.occurrenceOverrides,
+  );
   const endDate = normalizeEndDate(v.date, v.endDate);
   const startTime = normalizeOptionalTime(v.startTime);
   const endTime = normalizeOptionalTime(v.endTime);
@@ -653,6 +749,7 @@ function normalizeDueEvent(value: unknown): DueEvent | null {
     ...(rules ? { rules } : {}),
     ...(recurrence !== undefined ? { recurrence } : {}),
     ...(excludedDates.length > 0 ? { excludedDates } : {}),
+    ...(occurrenceOverrides ? { occurrenceOverrides } : {}),
     ...(v.autoNumber ? { autoNumber: true } : {}),
   };
 }
@@ -987,6 +1084,7 @@ export function overlayBoxesForWeek(
         sourceEventId: inst.seriesId,
         sourceRuleId: r.id,
         instanceDate: inst.instanceDate,
+        naturalDate: inst.naturalDate,
         ...clock,
         ...(estimateMinutes ? { estimateMinutes } : {}),
       });
@@ -1004,6 +1102,7 @@ export function overlayBoxesForWeek(
         sourceEventId: inst.seriesId,
         sourceRuleId: "appear",
         instanceDate: inst.instanceDate,
+        naturalDate: inst.naturalDate,
         ...(inst.startTime ? { startTime: inst.startTime } : {}),
         ...(inst.endTime ? { endTime: inst.endTime } : {}),
       });
@@ -1041,6 +1140,9 @@ export async function saveDueEvent(
     .filter((r): r is BoardPlacementRule => !!r);
   const recurrence = normalizeRecurrence(event.recurrence) ?? null;
   const excludedDates = normalizeExcludedDates(event.excludedDates);
+  const occurrenceOverrides = normalizeOccurrenceOverrides(
+    event.occurrenceOverrides,
+  );
   const endDate = normalizeEndDate(event.date, event.endDate);
   const startTime = normalizeOptionalTime(event.startTime);
   const endTime = normalizeOptionalTime(event.endTime);
@@ -1058,6 +1160,7 @@ export async function saveDueEvent(
     ...(endTime ? { endTime } : {}),
     ...(event.appearOnBoard ? { appearOnBoard: true } : {}),
     ...(excludedDates.length > 0 ? { excludedDates } : {}),
+    ...(occurrenceOverrides ? { occurrenceOverrides } : {}),
     ...(event.autoNumber ? { autoNumber: true } : {}),
   };
 
@@ -1067,6 +1170,49 @@ export async function saveDueEvent(
   } else {
     memoryStore.events.push(next);
   }
+  await persistEvents();
+  notify();
+  return next;
+}
+
+function mergeOccurrenceOverride(
+  existing: OccurrenceOverride | undefined,
+  patch: OccurrenceOverride,
+): OccurrenceOverride | null {
+  const merged: OccurrenceOverride = { ...existing, ...patch };
+  const normalized = normalizeOccurrenceOverride(merged);
+  return normalized;
+}
+
+export async function saveDueEventOccurrenceOverride(
+  id: string,
+  naturalDate: string,
+  patch: OccurrenceOverride,
+): Promise<DueEvent | null> {
+  if (typeof window === "undefined") return null;
+  if (!DATE_RE.test(naturalDate)) return null;
+  if (!memoryStore) await initDueEventsStore();
+  if (!memoryStore) return null;
+  const idx = memoryStore.events.findIndex((e) => e.id === id);
+  if (idx < 0) return null;
+  const event = memoryStore.events[idx];
+  const merged = mergeOccurrenceOverride(
+    event.occurrenceOverrides?.[naturalDate],
+    patch,
+  );
+  const occurrenceOverrides = { ...(event.occurrenceOverrides ?? {}) };
+  if (merged) {
+    occurrenceOverrides[naturalDate] = merged;
+  } else {
+    delete occurrenceOverrides[naturalDate];
+  }
+  const next: DueEvent = { ...event };
+  if (Object.keys(occurrenceOverrides).length > 0) {
+    next.occurrenceOverrides = occurrenceOverrides;
+  } else {
+    delete next.occurrenceOverrides;
+  }
+  memoryStore.events[idx] = next;
   await persistEvents();
   notify();
   return next;
@@ -1103,7 +1249,14 @@ export async function excludeEventOccurrence(
   }
 
   const excludedDates = mergeExcludedDates(event.excludedDates, [date]);
+  const occurrenceOverrides = { ...(event.occurrenceOverrides ?? {}) };
+  delete occurrenceOverrides[date];
   const next: DueEvent = { ...event, excludedDates };
+  if (Object.keys(occurrenceOverrides).length > 0) {
+    next.occurrenceOverrides = occurrenceOverrides;
+  } else {
+    delete next.occurrenceOverrides;
+  }
   memoryStore.events[idx] = next;
   await persistEvents();
   notify();
@@ -1123,11 +1276,18 @@ export async function restoreEventOccurrence(
   const excludedDates = normalizeExcludedDates(event.excludedDates).filter(
     (d) => d !== date,
   );
+  const occurrenceOverrides = { ...(event.occurrenceOverrides ?? {}) };
+  delete occurrenceOverrides[date];
   const next: DueEvent = { ...event };
   if (excludedDates.length > 0) {
     next.excludedDates = excludedDates;
   } else {
     delete next.excludedDates;
+  }
+  if (Object.keys(occurrenceOverrides).length > 0) {
+    next.occurrenceOverrides = occurrenceOverrides;
+  } else {
+    delete next.occurrenceOverrides;
   }
   memoryStore.events[idx] = next;
   await persistEvents();

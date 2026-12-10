@@ -55,6 +55,7 @@ import {
   monthKeyFromDate,
   restoreEventOccurrence,
   saveDueEvent,
+  saveDueEventOccurrenceOverride,
   shiftMonth,
   tagForDueCourse,
   todayDateString,
@@ -116,8 +117,9 @@ type Draft = {
   excludedDates: string[];
   /** Extra dates for a custom series (beyond the master date). */
   customOccurrences: DraftOccurrence[];
-  /** Occurrence date when opened from a day cell / deep link. */
+  /** Recurrence-slot date when opened from a series instance. */
   instanceDate?: string;
+  saveScope: "occurrence" | "series";
   rules: BoardPlacementRule[];
 };
 
@@ -137,11 +139,27 @@ function emptyDraft(date: string): Draft {
     autoNumber: false,
     excludedDates: [],
     customOccurrences: [],
+    saveScope: "series",
     rules: [],
   };
 }
 
-function draftFromEvent(event: DueEvent, instanceDate?: string): Draft {
+function seriesInstanceOnDate(
+  master: DueEvent,
+  date: string,
+): DueEventInstance | undefined {
+  return expandEventInstances([master]).find(
+    (inst) => inst.instanceDate === date || inst.naturalDate === date,
+  );
+}
+
+function draftFromEvent(
+  event: DueEvent,
+  opened?: Pick<
+    DueEventInstance,
+    "instanceDate" | "naturalDate" | "title" | "startTime" | "endTime"
+  >,
+): Draft {
   const custom =
     event.recurrence?.frequency === "custom"
       ? event.recurrence.occurrences.map((o) => ({
@@ -151,15 +169,19 @@ function draftFromEvent(event: DueEvent, instanceDate?: string): Draft {
           endTime: o.endTime ?? "",
         }))
       : [];
+  const naturalDate = opened?.naturalDate ?? opened?.instanceDate;
+  const isOpenedInstance = !!(opened && naturalDate);
   return {
     id: event.id,
-    title: event.title,
+    title: isOpenedInstance ? opened.title : event.title,
     detail: event.detail,
-    date: event.date,
+    date: isOpenedInstance ? opened.instanceDate : event.date,
     endDate: event.endDate ?? "",
     course: event.course,
-    startTime: event.startTime ?? "",
-    endTime: event.endTime ?? "",
+    startTime: isOpenedInstance
+      ? (opened.startTime ?? "")
+      : (event.startTime ?? ""),
+    endTime: isOpenedInstance ? (opened.endTime ?? "") : (event.endTime ?? ""),
     appearOnBoard: !!event.appearOnBoard,
     weekly: event.recurrence?.frequency === "weekly",
     custom: event.recurrence?.frequency === "custom",
@@ -170,7 +192,8 @@ function draftFromEvent(event: DueEvent, instanceDate?: string): Draft {
     autoNumber: !!event.autoNumber,
     excludedDates: [...(event.excludedDates ?? [])],
     customOccurrences: custom,
-    instanceDate,
+    instanceDate: isOpenedInstance ? naturalDate : undefined,
+    saveScope: isOpenedInstance ? "occurrence" : "series",
     rules: [...(event.rules ?? [])],
   };
 }
@@ -435,7 +458,8 @@ export function DueCalendar() {
       date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : master.date;
     setSelectedDate(instanceDate);
     setMonthKey(monthKeyFromDate(new Date(`${instanceDate}T12:00:00`)));
-    const next = draftFromEvent(master, instanceDate);
+    const opened = seriesInstanceOnDate(master, instanceDate);
+    const next = draftFromEvent(master, opened);
     setBaseline(cloneDraft(next));
     setDraft(next);
     setDeepLinkHandled(true);
@@ -618,7 +642,7 @@ export function DueCalendar() {
     setSelectedDate(event.instanceDate);
     setMonthKey(monthKeyFromDate(new Date(`${event.instanceDate}T12:00:00`)));
     const master = findEventById(events, event.seriesId) ?? event;
-    const next = draftFromEvent(master, event.instanceDate);
+    const next = draftFromEvent(master, event);
     setBaseline(cloneDraft(next));
     setDraft(next);
   }
@@ -658,7 +682,7 @@ export function DueCalendar() {
 
   function openEdit(event: DueEventInstance) {
     const master = findEventById(events, event.seriesId) ?? event;
-    const next = draftFromEvent(master, event.instanceDate);
+    const next = draftFromEvent(master, event);
     setBaseline(cloneDraft(next));
     setDraft(next);
   }
@@ -667,7 +691,8 @@ export function DueCalendar() {
     const master = findEventById(events, seriesId);
     if (!master) return;
     setSelectedDate(instanceDate);
-    const next = draftFromEvent(master, instanceDate);
+    const opened = seriesInstanceOnDate(master, instanceDate);
+    const next = draftFromEvent(master, opened);
     setBaseline(cloneDraft(next));
     setDraft(next);
   }
@@ -676,7 +701,32 @@ export function DueCalendar() {
     if (!draft || saving) return;
     setSaving(true);
     try {
-      await saveDueEvent(draftPayload(draft, false));
+      const isSeries = draft.weekly || draft.custom;
+      if (
+        isSeries &&
+        draft.id &&
+        draft.instanceDate &&
+        draft.saveScope === "occurrence"
+      ) {
+        const naturalDate = draft.instanceDate;
+        const moved =
+          draft.date && draft.date !== naturalDate ? draft.date : undefined;
+        await saveDueEventOccurrenceOverride(draft.id, naturalDate, {
+          title: draft.title.trim() || "Untitled",
+          ...(draft.startTime ? { startTime: draft.startTime } : {}),
+          ...(draft.endTime ? { endTime: draft.endTime } : {}),
+          ...(moved ? { date: moved } : {}),
+        });
+      } else {
+        let toSave = draft;
+        if (draft.instanceDate) {
+          const master = findEventById(events, draft.id!);
+          if (master) {
+            toSave = { ...draft, date: master.date };
+          }
+        }
+        await saveDueEvent(draftPayload(toSave, false));
+      }
       await refresh();
       setSelectedDate(draft.date);
       closeDraft();
@@ -733,8 +783,9 @@ export function DueCalendar() {
     try {
       const next = await restoreEventOccurrence(draft.id, date);
       await refresh();
-      if (next) {
-        setDraft(draftFromEvent(next, draft.instanceDate));
+      if (next && draft.instanceDate) {
+        const opened = seriesInstanceOnDate(next, draft.instanceDate);
+        setDraft(draftFromEvent(next, opened));
       }
     } finally {
       setSaving(false);
@@ -772,6 +823,11 @@ export function DueCalendar() {
     (draft.weekly || draft.custom) &&
     !!draft.instanceDate &&
     !draft.excludedDates.includes(draft.instanceDate);
+
+  const canPickSaveScope =
+    !!draft?.id &&
+    (draft.weekly || draft.custom) &&
+    !!draft.instanceDate;
 
   useEffect(() => {
     if (!showList) return;
@@ -1317,7 +1373,11 @@ export function DueCalendar() {
                 </label>
                 <label className="block text-sm">
                   <span className="mb-1 block font-medium text-ink">
-                    {draft.weekly || draft.custom ? "Starts on" : "Date"}
+                    {draft.instanceDate
+                      ? "This occurrence"
+                      : draft.weekly || draft.custom
+                        ? "Starts on"
+                        : "Date"}
                   </span>
                   <DateInput
                     value={draft.date}
@@ -1919,6 +1979,41 @@ export function DueCalendar() {
                   )}
                 </div>
               </div>
+              {canPickSaveScope ? (
+                <fieldset className="mt-4 space-y-2">
+                  <legend className="text-xs font-medium text-muted-foreground">
+                    Apply changes to
+                  </legend>
+                  <div className="flex flex-wrap gap-4 text-sm">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="radio"
+                        name="save-scope"
+                        checked={draft.saveScope === "occurrence"}
+                        onChange={() =>
+                          setDraft((d) =>
+                            d ? { ...d, saveScope: "occurrence" } : d,
+                          )
+                        }
+                      />
+                      This occurrence only
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="radio"
+                        name="save-scope"
+                        checked={draft.saveScope === "series"}
+                        onChange={() =>
+                          setDraft((d) =>
+                            d ? { ...d, saveScope: "series" } : d,
+                          )
+                        }
+                      />
+                      All occurrences
+                    </label>
+                  </div>
+                </fieldset>
+              ) : null}
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button
                   type="button"
