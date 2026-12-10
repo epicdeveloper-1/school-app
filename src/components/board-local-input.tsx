@@ -29,26 +29,24 @@ export function BoardLocalInput({
   ...rest
 }: BoardLocalInputProps) {
   const [text, setText] = useState(value);
+  const [prevSyncNonce, setPrevSyncNonce] = useState(syncNonce);
   const textRef = useRef(value);
   const onLiveValueRef = useRef(onLiveValue);
   onLiveValueRef.current = onLiveValue;
+
+  // Adjust during render (not useEffect) so a clear paints before the browser
+  // commits the new box — React restarts this render with the new text.
+  if (syncNonce !== undefined && syncNonce !== prevSyncNonce) {
+    setPrevSyncNonce(syncNonce);
+    textRef.current = value;
+    setText(value);
+  }
 
   useEffect(() => {
     if (value === textRef.current) return;
     textRef.current = value;
     setText(value);
   }, [value]);
-
-  const prevSyncNonceRef = useRef(syncNonce);
-  useEffect(() => {
-    if (syncNonce === undefined) return;
-    if (prevSyncNonceRef.current === syncNonce) return;
-    prevSyncNonceRef.current = syncNonce;
-    textRef.current = value;
-    setText(value);
-    // Force-apply current value when parent bumps syncNonce (value may be unchanged).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [syncNonce]);
 
   return (
     <Input
