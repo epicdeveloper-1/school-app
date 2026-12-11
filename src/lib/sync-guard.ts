@@ -41,6 +41,37 @@ function richnessOf(data: unknown): number {
 }
 
 /**
+ * Local JSON that records intentional removals (routine tombstones, skip
+ * overrides, calendar occurrence excludes). These must not be treated as an
+ * empty shell — otherwise cloud restores the deleted items.
+ */
+function localHasIntentionalPrune(local: string): boolean {
+  try {
+    const data = JSON.parse(local) as Record<string, unknown>;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+    if (Array.isArray(data.deletedIds) && data.deletedIds.length > 0) {
+      return true;
+    }
+    const overrideBags = [data.overrides, data.occurrenceOverrides];
+    for (const bag of overrideBags) {
+      if (!bag || typeof bag !== "object" || Array.isArray(bag)) continue;
+      for (const value of Object.values(bag as Record<string, unknown>)) {
+        if (
+          value &&
+          typeof value === "object" &&
+          (value as { skip?: unknown }).skip === true
+        ) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return false;
+}
+
+/**
  * True when local looks like an empty/seed shell next to real cloud data.
  * Used so a blank browser tab cannot LWW-clobber a personal desktop backup.
  */
@@ -50,6 +81,7 @@ export function localIsTooSparseForCloud(
 ): boolean {
   if (cloud == null || cloud === "") return false;
   if (local == null || local === "") return true;
+  if (localHasIntentionalPrune(local)) return false;
   const cloudScore = blobRichness(cloud);
   if (cloudScore < 40) return false;
   const localScore = blobRichness(local);

@@ -40,6 +40,8 @@ export type RecurringTodoWeekOverride = Partial<
 
 export type RecurringTodosStore = {
   todos: RecurringTodo[];
+  /** Ids removed by the user — kept so sync/seed cannot resurrect them. */
+  deletedIds?: string[];
   /** `${todoId}:${weekOf}` → done */
   doneByWeek: Record<string, boolean>;
   /** `${todoId}:${weekOf}` → this-week-only field overrides */
@@ -126,14 +128,29 @@ function normalizeTodo(value: unknown): RecurringTodo | null {
   };
 }
 
+function normalizeDeletedIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of raw) {
+    if (typeof id !== "string" || !id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 function migrateStore(store: RecurringTodosStore): RecurringTodosStore {
   const version = store.seedVersion ?? 1;
-  let todos = store.todos;
+  const deletedIds = normalizeDeletedIds(store.deletedIds);
+  const deleted = new Set(deletedIds);
+  let todos = store.todos.filter((t) => !deleted.has(t.id));
   if (version < 2) {
     todos = todos.filter((t) => !shouldDropTodo(t));
   }
   return {
     todos,
+    ...(deletedIds.length > 0 ? { deletedIds } : {}),
     doneByWeek: store.doneByWeek ?? {},
     overrides: store.overrides ?? {},
     seedVersion: Math.max(version, RECURRING_TODOS_SEED_VERSION),
@@ -155,10 +172,25 @@ export function subscribeRecurringTodos(fn: () => void): () => void {
 function emptyStore(): RecurringTodosStore {
   return {
     todos: [],
+    deletedIds: [],
     doneByWeek: {},
     overrides: {},
     seedVersion: RECURRING_TODOS_SEED_VERSION,
   };
+}
+
+function stripKeysForTodo(
+  map: Record<string, unknown> | undefined,
+  todoId: string,
+): Record<string, unknown> {
+  if (!map) return {};
+  const prefix = `${todoId}:`;
+  const next: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (key === todoId || key.startsWith(prefix)) continue;
+    next[key] = value;
+  }
+  return next;
 }
 
 function weekOverrideKey(todoId: string, weekOf: string): string {
@@ -238,6 +270,7 @@ async function readStoreFromDisk(): Promise<RecurringTodosStore> {
           todos: parsed.todos
             .map(normalizeTodo)
             .filter((t): t is RecurringTodo => !!t),
+          deletedIds: normalizeDeletedIds(parsed.deletedIds),
           doneByWeek,
           overrides: normalizeWeekOverrides(parsed.overrides),
           seedVersion: parsed.seedVersion ?? 1,
@@ -249,6 +282,7 @@ async function readStoreFromDisk(): Promise<RecurringTodosStore> {
   }
   return {
     todos: buildRecurringTodoSeed(),
+    deletedIds: [],
     doneByWeek: separateDone,
     overrides: {},
     seedVersion: RECURRING_TODOS_SEED_VERSION,
@@ -257,6 +291,7 @@ async function readStoreFromDisk(): Promise<RecurringTodosStore> {
 
 type TodosBlob = {
   todos: RecurringTodo[];
+  deletedIds?: string[];
   overrides?: Record<string, RecurringTodoWeekOverride>;
   seedVersion?: number;
 };
@@ -267,8 +302,10 @@ type DoneBlob = {
 
 async function persistTodos(): Promise<void> {
   if (!memoryStore) return;
+  const deletedIds = normalizeDeletedIds(memoryStore.deletedIds);
   const blob: TodosBlob = {
     todos: memoryStore.todos,
+    ...(deletedIds.length > 0 ? { deletedIds } : {}),
     ...(memoryStore.overrides && Object.keys(memoryStore.overrides).length > 0
       ? { overrides: memoryStore.overrides }
       : {}),
@@ -362,6 +399,32 @@ export function overlayRecurringTodosForWeek(
   return result;
 }
 
+/**
+ * Skipped (removed-this-week) routines for a day — used so twin day-tasks do
+ * not reappear when the routine box itself is hidden.
+ */
+export function skippedRecurringOverlaysForWeek(
+  todos: readonly RecurringTodo[],
+  weekOf: string,
+  dayKey: DayKey,
+  overrides: Record<string, RecurringTodoWeekOverride> =
+    memoryStore?.overrides ?? {},
+): { text: string; tags: BoxTag[] }[] {
+  const out: { text: string; tags: BoxTag[] }[] = [];
+  for (const todo of todos) {
+    const key = weekOverrideKey(todo.id, weekOf);
+    const ov = overrides[key];
+    if (!ov?.skip) continue;
+    const day = ov.day ?? todo.day;
+    if (day !== dayKey) continue;
+    out.push({
+      text: ov.text ?? todo.text,
+      tags: ov.tags ? normalizeTaskTags(ov.tags) : normalizeTaskTags(todo.tags),
+    });
+  }
+  return out;
+}
+
 export async function saveRecurringTodoWeekOverride(
   todoId: string,
   weekOf: string,
@@ -382,8 +445,8 @@ export async function saveRecurringTodoWeekOverride(
     delete overrides[key];
   }
   memoryStore.overrides = overrides;
-  await persistTodos();
   notify();
+  await persistTodos();
 }
 
 export async function toggleRecurringTodo(
@@ -396,8 +459,8 @@ export async function toggleRecurringTodo(
   const key = `${todoId}:${weekOf}`;
   const next = !memoryStore.doneByWeek[key];
   memoryStore.doneByWeek = { ...memoryStore.doneByWeek, [key]: next };
-  await persistDone();
   notify();
+  await persistDone();
   return next;
 }
 
@@ -435,8 +498,12 @@ export async function saveRecurringTodo(
   } else {
     memoryStore.todos = [...memoryStore.todos, next];
   }
-  await persistTodos();
+  // Re-adding a previously deleted id clears its tombstone.
+  memoryStore.deletedIds = normalizeDeletedIds(memoryStore.deletedIds).filter(
+    (id) => id !== next.id,
+  );
   notify();
+  await persistTodos();
   return next;
 }
 
@@ -445,8 +512,20 @@ export async function deleteRecurringTodo(id: string): Promise<void> {
   if (!memoryStore) await initRecurringTodosStore();
   if (!memoryStore) return;
   memoryStore.todos = memoryStore.todos.filter((t) => t.id !== id);
-  await persistTodos();
+  const deletedIds = normalizeDeletedIds(memoryStore.deletedIds);
+  if (!deletedIds.includes(id)) deletedIds.push(id);
+  memoryStore.deletedIds = deletedIds;
+  memoryStore.overrides = stripKeysForTodo(
+    memoryStore.overrides as Record<string, unknown> | undefined,
+    id,
+  ) as Record<string, RecurringTodoWeekOverride>;
+  memoryStore.doneByWeek = stripKeysForTodo(
+    memoryStore.doneByWeek as Record<string, unknown>,
+    id,
+  ) as Record<string, boolean>;
   notify();
+  await persistTodos();
+  await persistDone();
 }
 
 /** Current week Monday — used by callers that need a default. */

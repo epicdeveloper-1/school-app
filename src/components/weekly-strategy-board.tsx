@@ -156,6 +156,7 @@ import {
   overlayRecurringTodosForWeek,
   peekRecurringTodos,
   saveRecurringTodoWeekOverride,
+  skippedRecurringOverlaysForWeek,
   subscribeRecurringTodos,
   toggleRecurringTodo,
 } from "@/lib/recurring-todos";
@@ -1176,6 +1177,7 @@ export function WeeklyStrategyBoard() {
       }
       setDueEvents(await listDueEvents());
       setRecurringTodos(await listRecurringTodos());
+      setRoutineTick((n) => n + 1);
       setReminders(await listReminders());
       setBoxDone(peekBoxDone());
       setStudyPlans(await studyPlannerApi.listAllPlans());
@@ -2093,11 +2095,18 @@ export function WeeklyStrategyBoard() {
   ): TaskItem[] => {
     const eventBoxes = eventBoxesForWeek(targetWeekOf, dayKey);
     const routineBoxes = routineBoxesForWeek(targetWeekOf, dayKey);
+    const skippedRoutines = skippedRecurringOverlaysForWeek(
+      recurringTodos,
+      targetWeekOf,
+      dayKey,
+    );
     const studyBoxes = studyBoxesForWeek(targetWeekOf, dayKey);
     const csOverlay = csOverlayForWeek(targetWeekOf, dayKey);
     const overlays: OverlayRef[] = [
       ...eventBoxes.map((i) => ({ text: i.text, tags: i.tags })),
       ...routineBoxes.map((i) => ({ text: i.text, tags: i.tags })),
+      // Keep twin day-tasks hidden after "Remove this week" on a routine.
+      ...skippedRoutines,
       ...studyBoxes.map((i) => ({ text: i.text, tags: i.tags })),
       ...csOverlay.map((i) => ({
         text: i.label,

@@ -333,6 +333,7 @@ export function isLegacyAcademicDayTask(
     if (/^CS\s*234\b/i.test(t)) return true;
     if (/^Catch-up$/i.test(t)) return true;
     if (/^Job hours$/i.test(t)) return true;
+    if (/^Voice lesson$/i.test(t)) return true;
     if (/^Water Boys$/i.test(t)) return true;
     if (/^Water Boys Rehearsal$/i.test(t)) return true;
     if (/^Vocal Techniques\b/i.test(t)) return true;
