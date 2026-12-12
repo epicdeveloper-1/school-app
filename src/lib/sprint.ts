@@ -214,7 +214,7 @@ export function segmentEstimateMs(split: SprintSplit): number | null {
   return mins * 60_000;
 }
 
-/** Overall pace vs cumulative estimate at `elapsedMs` for split index `i` (0-based completed). */
+/** Elapsed vs a cumulative estimate target. Negative = ahead of pace. */
 export function paceDeltaMs(
   elapsedMs: number,
   cumulativeMs: number | null,

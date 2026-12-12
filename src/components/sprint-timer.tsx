@@ -398,18 +398,14 @@ export function SprintTimerPanel({
     onEnd();
   }
 
-  const overallEstimate = cumulatives[splits.length - 1] ?? null;
-  const overallDelta = done
-    ? paceDeltaMs(elapsed, overallEstimate)
-    : paceDeltaMs(
-        elapsed,
-        index > 0 ? (cumulatives[index - 1] ?? null) : null,
-      );
-  const tone = sprintTimerTone(
-    done || index > 0
-      ? overallDelta
-      : paceDeltaMs(elapsed, current ? segmentEstimateMs(current) : null),
-  );
+  // Pace vs the cumulative estimate through the *current* split (or the
+  // whole sprint when done). Finished-split lag alone does not go red while
+  // elapsed is still under the budget for the box you are on.
+  const paceTargetMs = done
+    ? (cumulatives[splits.length - 1] ?? null)
+    : (cumulatives[index] ?? null);
+  const overallDelta = paceDeltaMs(elapsed, paceTargetMs);
+  const tone = sprintTimerTone(overallDelta);
   const timerClass =
     tone === "ahead"
       ? "text-emerald-400"
@@ -694,7 +690,7 @@ export function SprintTimerPanel({
             >
               {formatSprintClock(elapsed)}
             </div>
-            {overallDelta != null && (done || index > 0) ? (
+            {overallDelta != null ? (
               <p
                 className={`mt-3 text-sm tabular-nums sm:text-base ${
                   overallDelta < 0
@@ -721,7 +717,7 @@ export function SprintTimerPanel({
             >
               {formatSprintClock(elapsed)}
             </div>
-            {overallDelta != null && (done || index > 0) ? (
+            {overallDelta != null ? (
               <p
                 className={`mt-1 text-xs tabular-nums ${
                   overallDelta < 0
