@@ -2454,7 +2454,9 @@ export function WeeklyStrategyBoard() {
     if (!plan) return undefined;
     const subs = subboxesFor(row, explicitWeek);
     if (subs.length > 0) {
-      return subBoxEstimateSum(subs);
+      // Parent chip / sprint time: only unchecked sub-boxes.
+      const remaining = subBoxRemainingEstimateSum(subs);
+      return remaining > 0 ? remaining : undefined;
     }
     if (row.kind === "task") return row.item.estimateMinutes;
     const boxId =
