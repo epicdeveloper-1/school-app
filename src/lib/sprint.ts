@@ -8,6 +8,8 @@ export type SprintSplit = {
   rowId: string;
   /** When set, this split is a sub-box under `rowId`. */
   subId?: string;
+  /** Board / study link to open from the timer. */
+  href?: string;
 };
 
 export type SprintSplitResult = {
@@ -92,6 +94,7 @@ export type SprintBoardCandidate = {
   estimateMinutes?: number;
   rowId: string;
   subId?: string;
+  href?: string;
 };
 
 function refreshSplitFromBoard(
@@ -106,6 +109,7 @@ function refreshSplitFromBoard(
     estimateMinutes: hit.estimateMinutes,
     rowId: hit.rowId,
     subId: hit.subId,
+    href: hit.href,
   };
 }
 
@@ -118,7 +122,8 @@ function splitsMatch(a: SprintSplit[], b: SprintSplit[]): boolean {
       split.label === other.label &&
       split.estimateMinutes === other.estimateMinutes &&
       split.rowId === other.rowId &&
-      split.subId === other.subId
+      split.subId === other.subId &&
+      split.href === other.href
     );
   });
 }

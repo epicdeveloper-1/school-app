@@ -47,6 +47,14 @@ export function visibleTaskText(text: string): string {
     .join("");
 }
 
+/** First markdown link href in a task body, if any. */
+export function firstTaskHref(text: string): string | undefined {
+  for (const segment of parseTaskLinks(text)) {
+    if (segment.type === "link") return segment.href;
+  }
+  return undefined;
+}
+
 export function normalizeHref(raw: string): string {
   const href = raw.trim();
   if (!href) return "";

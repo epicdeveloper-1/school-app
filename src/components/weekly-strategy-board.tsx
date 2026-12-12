@@ -76,6 +76,7 @@ import type { DurationChipUndoState } from "@/lib/duration-chip-key";
 import { handleTimeChipKey } from "@/lib/time-chip-key";
 import type { TimeChipUndoState } from "@/lib/time-chip-key";
 import {
+  firstTaskHref,
   linkFieldPrefill,
   linkUnlinkedText,
   parseTaskLinks,
@@ -1287,14 +1288,19 @@ export function WeeklyStrategyBoard() {
       const label = boardRowLabel(row);
       const done = rowSortKey(row, csWeek).done;
       const subs = subboxesFor(row);
+      const parentHref =
+        (row.kind === "study" ? row.item.url : undefined) ??
+        firstTaskHref(label);
       if (subs.length > 0) {
         for (const sub of subs) {
+          const href = firstTaskHref(sub.text) ?? parentHref;
           out.push({
             id: `${rowId}:${sub.id}`,
             label: visibleTaskText(sub.text) || "Sub-box",
             estimateMinutes: sub.estimateMinutes,
             rowId,
             subId: sub.id,
+            ...(href ? { href } : {}),
             groupLabel: visibleTaskText(label) || label,
             done: sub.done,
           });
@@ -1305,11 +1311,28 @@ export function WeeklyStrategyBoard() {
           label: visibleTaskText(label) || label,
           estimateMinutes: estimateMinutesFor(row) ?? undefined,
           rowId,
+          ...(parentHref ? { href: parentHref } : {}),
           done,
         });
       }
     }
     return out;
+  }
+
+  /** Refresh active sprint splits from the current board (order, labels, links). */
+  function syncActiveSprintFromRows(day: DayKey, rows: DayBoardRow[]) {
+    setSprintRun((cur) => {
+      if (!cur || cur.day !== day) return cur;
+      const candidates = sprintCandidatesFromRows(rows);
+      const session = readSprintSession();
+      const index = session && session.day === day ? session.index : 0;
+      const synced = syncSprintSplitsWithBoard(cur.splits, index, candidates);
+      if (!synced) return cur;
+      if (session && session.day === day) {
+        writeSprintSession({ ...session, splits: synced });
+      }
+      return { ...cur, splits: synced };
+    });
   }
 
   /** Mirror board box order into the active sprint queue for this day. */
@@ -1318,25 +1341,27 @@ export function WeeklyStrategyBoard() {
     boxOrder: string[],
     rows: DayBoardRow[],
   ) {
-    if (!sprintRun || sprintRun.day !== day) return;
     const rowsById = new Map(rows.map((row) => [boardRowId(row), row]));
     const orderedRows = boxOrder
       .map((id) => rowsById.get(id))
       .filter((row): row is DayBoardRow => Boolean(row));
-    const candidates = sprintCandidatesFromRows(orderedRows);
-    const session = readSprintSession();
-    const index = session && session.day === day ? session.index : 0;
-    const synced = syncSprintSplitsWithBoard(
-      sprintRun.splits,
-      index,
-      candidates,
-    );
-    if (!synced) return;
-    if (session && session.day === day) {
-      writeSprintSession({ ...session, splits: synced });
-    }
-    setSprintRun({ ...sprintRun, splits: synced });
+    syncActiveSprintFromRows(day, orderedRows);
   }
+
+  const syncActiveSprintRowsRef = useRef<(day: DayKey) => void>(() => {});
+  // Pull board links/labels into a restored or in-progress sprint.
+  useEffect(() => {
+    if (!plan || !sprintRun) return;
+    syncActiveSprintRowsRef.current(sprintRun.day);
+  }, [
+    plan,
+    studyPlans,
+    studyTick,
+    reminders,
+    recurringTodos,
+    dueEvents,
+    sprintRun?.day,
+  ]);
 
   function removeTask(day: DayKey, id: string) {
     updatePlan((prev) => {
@@ -2214,6 +2239,10 @@ export function WeeklyStrategyBoard() {
       }),
     );
     return applyDayBoxOrder(defaults, plan.dayBoxOrder?.[dayKey]);
+  };
+
+  syncActiveSprintRowsRef.current = (day) => {
+    syncActiveSprintFromRows(day, sortedDayRows(day));
   };
 
   const totalTasks = DAYS.reduce(

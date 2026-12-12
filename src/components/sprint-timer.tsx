@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Maximize2, Minimize2, Timer, X } from "lucide-react";
+import { ExternalLink, Maximize2, Minimize2, Timer, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -27,10 +27,58 @@ export type SprintCandidate = {
   estimateMinutes?: number;
   rowId: string;
   subId?: string;
+  /** Board / study link carried into the timer. */
+  href?: string;
   /** Parent label when this is a sub-box (shown as a group header). */
   groupLabel?: string;
   done?: boolean;
 };
+
+function openSprintHref(href: string) {
+  const open = window.weeklyStrategy?.openExternal;
+  if (open && /^https?:\/\//i.test(href)) {
+    void open(href);
+    return;
+  }
+  window.open(href, "_blank", "noopener,noreferrer");
+}
+
+function SprintSplitLink({
+  href,
+  label,
+  size = "sm",
+}: {
+  href: string;
+  label: string;
+  size?: "sm" | "md";
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Open link for ${label}`}
+      title="Open link"
+      className="inline-flex shrink-0 text-seafoam/90 no-underline hover:text-seafoam"
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        openSprintHref(href);
+      }}
+      onKeyDown={(event) => {
+        // Keep Space/Enter from also triggering the timer's split hotkey.
+        if (event.key === " " || event.key === "Enter") {
+          event.stopPropagation();
+        }
+      }}
+    >
+      <ExternalLink
+        className={size === "md" ? "size-4" : "size-3.5"}
+        aria-hidden
+      />
+    </a>
+  );
+}
 
 export function SprintStartButton({
   onClick,
@@ -120,6 +168,7 @@ export function SprintPicker({
         estimateMinutes: c.estimateMinutes,
         rowId: c.rowId,
         ...(c.subId ? { subId: c.subId } : {}),
+        ...(c.href ? { href: c.href } : {}),
       }));
     if (splits.length === 0) return;
     onStart(splits);
@@ -460,7 +509,16 @@ export function SprintTimerPanel({
               fullscreen ? "px-4 py-2.5 sm:px-6" : "px-3 py-1.5"
             } ${isActive ? "bg-[#2a5a9a]" : i < index ? "opacity-70" : ""}`}
           >
-            <span className="min-w-0 truncate">{split.label}</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate">{split.label}</span>
+              {split.href ? (
+                <SprintSplitLink
+                  href={split.href}
+                  label={split.label}
+                  size={fullscreen ? "md" : "sm"}
+                />
+              ) : null}
+            </span>
             <span
               className={`text-right tabular-nums ${
                 fullscreen ? "w-16 text-sm" : "w-14 text-xs"
@@ -593,6 +651,8 @@ export function SprintTimerPanel({
           target instanceof HTMLElement &&
           (target.tagName === "INPUT" ||
             target.tagName === "TEXTAREA" ||
+            target.tagName === "A" ||
+            target.closest("a") ||
             target.isContentEditable)
         ) {
           return;
@@ -679,8 +739,15 @@ export function SprintTimerPanel({
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <div className="flex min-h-0 flex-1 flex-col justify-center px-4 py-8 text-center sm:px-8">
             {current ? (
-              <p className="mb-4 text-sm text-white/50 sm:text-base">
-                Now · {current.label}
+              <p className="mb-4 inline-flex items-center justify-center gap-2 text-sm text-white/50 sm:text-base">
+                <span>Now · {current.label}</span>
+                {current.href ? (
+                  <SprintSplitLink
+                    href={current.href}
+                    label={current.label}
+                    size="md"
+                  />
+                ) : null}
               </p>
             ) : (
               <p className="mb-4 text-sm text-white/50 sm:text-base">Finished</p>
