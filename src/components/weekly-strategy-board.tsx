@@ -892,7 +892,10 @@ export function WeeklyStrategyBoard() {
   const [draftEstimates, setDraftEstimates] = useState<
     Record<DayKey, number | null>
   >(() => cachedBoard?.draftEstimates ?? emptyDraftEstimates());
-  /** Per-day bump on draft clear so BoardLocalInput resets when parent value stayed "". */
+  /**
+   * Bump so BoardLocalInput adopts a parent value that did not change
+   * (draft clear, or space→chip when the field was only the chip text).
+   */
   const [draftSyncNonce, setDraftSyncNonce] = useState<Record<DayKey, number>>(
     () => ({
       monday: 0,
@@ -904,6 +907,7 @@ export function WeeklyStrategyBoard() {
       sunday: 0,
     }),
   );
+  const [editSyncNonce, setEditSyncNonce] = useState(0);
   const [savedFlash, setSavedFlash] = useState(false);
   const [editingTask, setEditingTask] = useState<EditingTaskState | null>(
     () => cachedBoard?.editingTask ?? null,
@@ -997,6 +1001,7 @@ export function WeeklyStrategyBoard() {
     const next = { ...live, value, ...extra };
     editingTaskRef.current = next;
     setEditingTask(next);
+    setEditSyncNonce((n) => n + 1);
     writeBoardEditCache();
   }
 
@@ -3530,6 +3535,7 @@ export function WeeklyStrategyBoard() {
                                 <BoardLocalInput
                                   autoFocus
                                   value={editingTask.value}
+                                  syncNonce={editSyncNonce}
                                   onLiveValue={onEditingLiveValue}
                                   onKeyDown={(e) => {
                                     const inputValue = e.currentTarget.value;
@@ -3777,6 +3783,7 @@ export function WeeklyStrategyBoard() {
                               <BoardLocalInput
                                 autoFocus
                                 value={editingTask.value}
+                                syncNonce={editSyncNonce}
                                 onLiveValue={onEditingLiveValue}
                                 onKeyDown={(e) => {
                                   const inputValue = e.currentTarget.value;
@@ -4017,6 +4024,10 @@ export function WeeklyStrategyBoard() {
                             };
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftTimes((d) => ({ ...d, [day.key]: time }));
+                            setDraftSyncNonce((n) => ({
+                              ...n,
+                              [day.key]: n[day.key] + 1,
+                            }));
                           },
                         })
                       ) {
@@ -4040,6 +4051,10 @@ export function WeeklyStrategyBoard() {
                               ...d,
                               [day.key]: estimateMinutes,
                             }));
+                            setDraftSyncNonce((n) => ({
+                              ...n,
+                              [day.key]: n[day.key] + 1,
+                            }));
                           },
                         })
                       ) {
@@ -4060,6 +4075,10 @@ export function WeeklyStrategyBoard() {
                             };
                             setDrafts((d) => ({ ...d, [day.key]: value }));
                             setDraftTags((d) => ({ ...d, [day.key]: tags }));
+                            setDraftSyncNonce((n) => ({
+                              ...n,
+                              [day.key]: n[day.key] + 1,
+                            }));
                           },
                         )
                       ) {
