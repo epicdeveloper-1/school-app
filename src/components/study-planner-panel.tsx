@@ -37,6 +37,7 @@ import {
   type StudyBoardBox,
 } from "@/lib/study-planner/board-overlay";
 import { syncEffortCurves } from "@/lib/study-planner/effort";
+import { subBoxesFromSubResources } from "@/lib/study-planner/sub-resource-boxes";
 import {
   applyResourcePriority,
   restorePriorities,
@@ -2190,10 +2191,13 @@ export function StudyPlannerPanel() {
   function sessionBody(session: ScheduleSession) {
     const color = subjectColorById.get(session.subjectId);
     const done = Boolean(session.done);
-    const subs = (plan?.resourceSubboxes?.[session.resourceId] ??
-      []) as SubBox[];
     const linked = findResource(session.resourceId);
     const resource = linked?.resource;
+    const storedSubs = (plan?.resourceSubboxes?.[session.resourceId] ??
+      []) as SubBox[];
+    const fromSubResources = subBoxesFromSubResources(resource, storedSubs);
+    const subs =
+      fromSubResources.length > 0 ? fromSubResources : storedSubs;
     const isExpanded =
       scheduleEditing && editingSessionId === session.id;
     const splitParts = isExpanded
@@ -2430,13 +2434,15 @@ export function StudyPlannerPanel() {
         ? { estimateMinutes: child.estimateMinutes }
         : {}),
     }));
-    const manual = (plan?.resourceSubboxes?.[box.resourceId] ??
+    const stored = (plan?.resourceSubboxes?.[box.resourceId] ??
       []) as SubBox[];
+    const resource = findResource(box.resourceId)?.resource;
+    const fromResource = subBoxesFromSubResources(resource, stored);
     const derivedIds = new Set(derivedSubs.map((sub) => sub.id));
-    const subs = [
-      ...derivedSubs,
-      ...manual.filter((sub) => !derivedIds.has(sub.id)),
-    ];
+    const extras = (fromResource.length > 0 ? fromResource : stored).filter(
+      (sub) => !derivedIds.has(sub.id),
+    );
+    const subs = [...derivedSubs, ...extras];
     const firstSession = plan?.generatedSchedule?.days
       .flatMap((day) => day.sessions)
       .find((session) => session.id === box.sessionId);

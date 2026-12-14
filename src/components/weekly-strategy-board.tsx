@@ -171,6 +171,10 @@ import {
   studyPlannerApi,
   subscribeStudyPlanner,
 } from "@/lib/study-planner/client-api";
+import {
+  findPlanResource,
+  subBoxesFromSubResources,
+} from "@/lib/study-planner/sub-resource-boxes";
 import type { Plan as StudyPlan } from "@/lib/study-planner/types";
 import {
   Reminder,
@@ -1862,16 +1866,23 @@ export function WeeklyStrategyBoard() {
           ? { estimateMinutes: child.estimateMinutes }
           : {}),
       }));
-      const fromResource = studyResourceSubs(
+      const stored = studyResourceSubs(
         row.item.planId,
         row.item.resourceId,
       );
       if (derived.length > 0) {
         const derivedIds = new Set(derived.map((sub) => sub.id));
-        const manual = fromResource.filter((sub) => !derivedIds.has(sub.id));
+        const manual = stored.filter((sub) => !derivedIds.has(sub.id));
         return [...derived, ...manual];
       }
-      if (fromResource.length > 0) return fromResource;
+      // Resource editor sub-resources → nested board sub-boxes (Quiz 1…).
+      const studyPlan = studyPlans.find((p) => p.id === row.item.planId);
+      const fromSubResources = subBoxesFromSubResources(
+        findPlanResource(studyPlan, row.item.resourceId),
+        stored,
+      );
+      if (fromSubResources.length > 0) return fromSubResources;
+      if (stored.length > 0) return stored;
       // Legacy: older session-keyed entries on the week plan.
       const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
       const source = week === weekOf ? plan : planForWeek(week);
@@ -2560,6 +2571,22 @@ export function WeeklyStrategyBoard() {
     if (!plan) return undefined;
     const subs = subboxesFor(row, explicitWeek);
     if (subs.length > 0) {
+      // Session-chunk children: parent chip is remaining sub time.
+      if (row.kind === "study" && row.item.sessionChildren?.length) {
+        const remaining = subBoxRemainingEstimateSum(subs);
+        return remaining > 0 ? remaining : undefined;
+      }
+      if (row.kind === "study") {
+        // Resource-level sub-resources can span days — keep this day's
+        // scheduled minutes on the parent chip (not the full resource sum).
+        if (subs.every((sub) => sub.done)) return undefined;
+        const boxId = row.item.id;
+        const sourceWeek = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
+        const estimates =
+          (sourceWeek === weekOf ? plan : planForWeek(sourceWeek))
+            .overlayEstimates ?? {};
+        return estimates[boxId] ?? row.item.estimateMinutes;
+      }
       // Parent chip / sprint time: only unchecked sub-boxes.
       const remaining = subBoxRemainingEstimateSum(subs);
       return remaining > 0 ? remaining : undefined;
