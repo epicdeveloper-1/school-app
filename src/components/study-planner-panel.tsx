@@ -843,12 +843,21 @@ export function StudyPlannerPanel() {
   useEffect(() => {
     return subscribeStudyPlanner(() => {
       void refreshHome();
+      // Own saves notify after writeStorage. Reloading while a local save (or
+      // queued resave) is in flight clobbers newer optimistic edits — e.g.
+      // rapid "add sub-resource" or multi-title commit — then the resave loop
+      // persists the stale snapshot.
+      if (savingRef.current || needsResaveRef.current) return;
       const current = planRef.current;
       if (!current) return;
+      const seenUpdatedAt = current.updatedAt;
       void studyPlannerApi.getPlan(current.id).then((loaded) => {
         if (!loaded || planRef.current?.id !== loaded.id) return;
+        if (savingRef.current || needsResaveRef.current) return;
         const local = planRef.current;
         if (!local) return;
+        // Local edits landed while getPlan was in flight — keep them.
+        if (local.updatedAt !== seenUpdatedAt) return;
         if (JSON.stringify(local) === JSON.stringify(loaded)) return;
         setPlanState(loaded);
       });
@@ -1989,86 +1998,158 @@ export function StudyPlannerPanel() {
     const linked = findResource(session.resourceId);
     const resource = linked?.resource;
     const hasSubs = Boolean(resource?.subResources?.length);
+    const current = planRef.current;
+    if (!current) {
+      setEditingSessionId(null);
+      closeSplitEditor();
+      return;
+    }
+
+    let next: Plan = current;
+    let schedule = next.generatedSchedule;
+    let touched = false;
+
+    const patchResource = (
+      resourceId: string,
+      patch: Partial<Pick<Resource, "title" | "url" | "dividable">>,
+    ) => {
+      const textPatch =
+        patch.title !== undefined || patch.url !== undefined
+          ? {
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.url !== undefined
+                ? { url: patch.url ?? null }
+                : {}),
+            }
+          : null;
+      if (schedule && textPatch) {
+        schedule = updateScheduledResourceText(schedule, resourceId, textPatch);
+      }
+      next = {
+        ...next,
+        subjects: next.subjects.map((subject) => ({
+          ...subject,
+          resources: subject.resources.map((r) => {
+            if (r.id !== resourceId) return r;
+            const updated = { ...r, ...patch };
+            if (patch.url !== undefined) {
+              const trimmed = patch.url?.trim() ?? "";
+              if (trimmed) updated.url = trimmed;
+              else delete updated.url;
+            }
+            return updated;
+          }),
+        })),
+        generatedSchedule: schedule,
+      };
+      touched = true;
+    };
 
     if (draft.title !== session.title) {
       if (hasSubs) {
-        const current = planRef.current;
-        const schedule = current?.generatedSchedule;
-        if (current && schedule) {
-          persist({
-            ...current,
-            generatedSchedule: updateSessionTitle(
-              schedule,
-              session.id,
-              draft.title,
-            ),
-          });
+        if (schedule) {
+          schedule = updateSessionTitle(schedule, session.id, draft.title);
+          next = { ...next, generatedSchedule: schedule };
+          touched = true;
         }
       } else {
-        updateScheduledResource(session.resourceId, { title: draft.title });
+        patchResource(session.resourceId, { title: draft.title });
       }
     }
 
     const prevUrl = (session.url ?? "").trim();
     const nextUrl = draft.url.trim();
     if (nextUrl !== prevUrl) {
-      updateScheduledResource(session.resourceId, {
-        url: nextUrl || undefined,
-      });
+      patchResource(session.resourceId, { url: nextUrl || undefined });
     }
 
     if (resource && draft.dividable !== Boolean(resource.dividable)) {
-      updateScheduledResource(session.resourceId, {
-        dividable: draft.dividable,
-      });
+      patchResource(session.resourceId, { dividable: draft.dividable });
     }
 
-    if (resource) {
+    if (resource && linked) {
       const raw = draft.priority.trim();
       const nextPri = raw === "" ? undefined : Number(raw);
       if (
         nextPri !== resource.priority &&
         (nextPri === undefined || (!Number.isNaN(nextPri) && nextPri >= 1))
       ) {
-        updateScheduledResourcePriority(session.resourceId, nextPri);
-      }
-    }
-
-    if (linked && resource?.subResources?.length) {
-      for (const sub of resource.subResources) {
-        const nextTitle = draft.subTitles[sub.id];
-        if (nextTitle === undefined || nextTitle === sub.title) continue;
-        const prevTitle = sub.title;
-        updateSubResource(linked.subjectId, session.resourceId, sub.id, {
-          title: nextTitle,
-        });
-        if (prevTitle.trim() && nextTitle !== prevTitle) {
-          const current = planRef.current;
-          const schedule = current?.generatedSchedule;
-          if (!current || !schedule) continue;
-          let changed = false;
-          const days = schedule.days.map((day) => ({
-            ...day,
-            sessions: day.sessions.map((s) => {
-              if (
-                s.resourceId !== session.resourceId ||
-                s.title !== prevTitle
-              ) {
-                return s;
-              }
-              changed = true;
-              return { ...s, title: nextTitle };
-            }),
-          }));
-          if (changed) {
-            persist({
-              ...current,
-              generatedSchedule: { ...schedule, days },
-            });
+        const subjectNow = next.subjects.find((s) => s.id === linked.subjectId);
+        if (subjectNow) {
+          const snapshot = snapshotPriorities(subjectNow.resources);
+          const resources = applyResourcePriority(
+            subjectNow.resources,
+            session.resourceId,
+            nextPri,
+          );
+          if (resources !== subjectNow.resources) {
+            priorityUndoRef.current = {
+              subjectId: linked.subjectId,
+              snapshot,
+            };
+            next = {
+              ...next,
+              subjects: next.subjects.map((s) =>
+                s.id === linked.subjectId ? { ...s, resources } : s,
+              ),
+            };
+            touched = true;
           }
         }
       }
     }
+
+    if (linked && resource?.subResources?.length) {
+      const titleById = new Map<string, { prev: string; next: string }>();
+      for (const sub of resource.subResources) {
+        const nextTitle = draft.subTitles[sub.id];
+        if (nextTitle === undefined || nextTitle === sub.title) continue;
+        titleById.set(sub.id, { prev: sub.title, next: nextTitle });
+      }
+      if (titleById.size > 0) {
+        next = {
+          ...next,
+          subjects: next.subjects.map((subject) =>
+            subject.id !== linked.subjectId
+              ? subject
+              : {
+                  ...subject,
+                  resources: subject.resources.map((r) => {
+                    if (r.id !== session.resourceId) return r;
+                    return withSubResourceHoursRollup({
+                      ...r,
+                      subResources: (r.subResources ?? []).map((sub) => {
+                        const change = titleById.get(sub.id);
+                        return change
+                          ? { ...sub, title: change.next }
+                          : sub;
+                      }),
+                    });
+                  }),
+                },
+          ),
+        };
+        if (schedule) {
+          let days = schedule.days;
+          for (const { prev, next: nextTitle } of titleById.values()) {
+            if (!prev.trim() || nextTitle === prev) continue;
+            days = days.map((day) => ({
+              ...day,
+              sessions: day.sessions.map((s) =>
+                s.resourceId === session.resourceId && s.title === prev
+                  ? { ...s, title: nextTitle }
+                  : s,
+              ),
+            }));
+          }
+          schedule = { ...schedule, days };
+          next = { ...next, generatedSchedule: schedule };
+        }
+        touched = true;
+      }
+    }
+
+    if (touched) persist(next);
 
     setEditingSessionId(null);
     closeSplitEditor();
