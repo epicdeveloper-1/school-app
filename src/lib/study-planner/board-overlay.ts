@@ -109,11 +109,20 @@ function shouldNestSessions(
   if (subs.length === 0) return false;
   if (sessions.some((session) => Boolean(session.subResourceId))) return true;
   const parentTitle = (resource?.title ?? "").trim().toLowerCase();
-  // Nest when Generate placed sub-resource chunks (titles differ from parent)
-  // or multiple pieces share the day.
-  if (sessions.length > 1) return true;
+  // Nest when Generate placed sub-resource chunks, or multiple pieces share the day.
+  if (sessions.length > 1) {
+    return sessions.some((session) => {
+      const title = session.title.trim().toLowerCase();
+      return Boolean(title && title !== parentTitle);
+    });
+  }
+  // Lone session: only nest when it is a real sub-resource chunk. A drifted
+  // parent title (e.g. renaming Missed Quizzes → Quiz Review) must stay flat
+  // so the checklist of other sub-resources does not disappear.
   const only = sessions[0]!;
-  return only.title.trim().toLowerCase() !== parentTitle;
+  const title = only.title.trim().toLowerCase();
+  if (!title || title === parentTitle) return false;
+  return subs.some((sub) => sub.title.trim().toLowerCase() === title);
 }
 
 function boxFromSession(

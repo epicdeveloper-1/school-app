@@ -171,9 +171,11 @@ import {
   studyPlannerApi,
   subscribeStudyPlanner,
 } from "@/lib/study-planner/client-api";
+import { matchSessionToSubResource } from "@/lib/study-planner/schedule-edit";
 import {
   findPlanResource,
   subBoxesForDay,
+  subBoxesFromSubResources,
 } from "@/lib/study-planner/sub-resource-boxes";
 import type { Plan as StudyPlan } from "@/lib/study-planner/types";
 import {
@@ -1883,15 +1885,24 @@ export function WeeklyStrategyBoard() {
         );
         return [...derived, ...manual];
       }
-      // Flat parent row: only subs scheduled on this day.
       const daySessions =
         studyPlan?.generatedSchedule?.days.find(
           (day) => day.date === row.item.date,
         )?.sessions.filter(
           (session) => session.resourceId === row.item.resourceId,
         ) ?? [];
-      const fromDay = subBoxesForDay(resource, daySessions, stored);
-      if (fromDay.length > 0) return fromDay;
+      const resourceSubs = resource?.subResources ?? [];
+      const dayHasSubSessions = daySessions.some((session) =>
+        Boolean(matchSessionToSubResource(session, resourceSubs)),
+      );
+      // Day-split: only subs scheduled that day. Parent-only day: full checklist.
+      if (dayHasSubSessions) {
+        const fromDay = subBoxesForDay(resource, daySessions, stored);
+        if (fromDay.length > 0) return fromDay;
+      } else {
+        const fromSubResources = subBoxesFromSubResources(resource, stored);
+        if (fromSubResources.length > 0) return fromSubResources;
+      }
       if (stored.length > 0 && subIds.size === 0) return stored;
       // Legacy: older session-keyed entries on the week plan.
       const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;

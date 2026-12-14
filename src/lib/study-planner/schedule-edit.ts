@@ -321,18 +321,28 @@ export type ScheduledResourceTextPatch = {
   url?: string | null
 }
 
-/** Patch title/url on every session for a resource. */
+/**
+ * Patch title/url on sessions for a resource.
+ * When `subs` is provided, title changes skip real sub-resource chunks so
+ * parent renames do not overwrite Quiz 1 / Quiz 2 session titles.
+ */
 export function updateScheduledResourceText(
   schedule: GeneratedSchedule,
   resourceId: string,
-  patch: ScheduledResourceTextPatch
+  patch: ScheduledResourceTextPatch,
+  subs?: readonly SubResource[]
 ): GeneratedSchedule {
   const days = schedule.days.map((day) => ({
     ...day,
     sessions: day.sessions.map((session) => {
       if (session.resourceId !== resourceId) return session
       const next: ScheduleSession = { ...session }
-      if (patch.title !== undefined) next.title = patch.title
+      if (patch.title !== undefined) {
+        const isSubChunk =
+          Boolean(subs?.length) &&
+          Boolean(matchSessionToSubResource(session, subs ?? []))
+        if (!isSubChunk) next.title = patch.title
+      }
       if (patch.url !== undefined) {
         const trimmed = patch.url?.trim() ?? ''
         if (trimmed) next.url = trimmed

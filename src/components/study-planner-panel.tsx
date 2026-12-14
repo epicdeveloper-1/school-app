@@ -1880,15 +1880,18 @@ export function StudyPlannerPanel() {
           }
         : null;
 
+    const resource = findResource(resourceId)?.resource;
+    const subs =
+      patch.title !== undefined ? (resource?.subResources ?? []) : undefined;
     const nextSchedule = textPatch
-      ? updateScheduledResourceText(schedule, resourceId, textPatch)
+      ? updateScheduledResourceText(schedule, resourceId, textPatch, subs)
       : schedule;
 
     const subjects = current.subjects.map((subject) => ({
       ...subject,
-      resources: subject.resources.map((resource) => {
-        if (resource.id !== resourceId) return resource;
-        const next = { ...resource, ...patch };
+      resources: subject.resources.map((item) => {
+        if (item.id !== resourceId) return item;
+        const next = { ...item, ...patch };
         if (patch.url !== undefined) {
           const trimmed = patch.url?.trim() ?? "";
           if (trimmed) next.url = trimmed;
@@ -2282,6 +2285,7 @@ export function StudyPlannerPanel() {
     const patchResource = (
       resourceId: string,
       patch: Partial<Pick<Resource, "title" | "url" | "dividable">>,
+      opts?: { preserveSubChunkTitles?: boolean },
     ) => {
       const textPatch =
         patch.title !== undefined || patch.url !== undefined
@@ -2293,7 +2297,18 @@ export function StudyPlannerPanel() {
             }
           : null;
       if (schedule && textPatch) {
-        schedule = updateScheduledResourceText(schedule, resourceId, textPatch);
+        const subsForTitle =
+          opts?.preserveSubChunkTitles && patch.title !== undefined
+            ? resourceId === session.resourceId
+              ? (resource?.subResources ?? [])
+              : (findResource(resourceId)?.resource.subResources ?? [])
+            : undefined;
+        schedule = updateScheduledResourceText(
+          schedule,
+          resourceId,
+          textPatch,
+          subsForTitle,
+        );
       }
       next = {
         ...next,
@@ -2315,16 +2330,39 @@ export function StudyPlannerPanel() {
       touched = true;
     };
 
+    const matchedSub =
+      hasSubs && resource
+        ? matchSessionToSubResource(session, resource.subResources ?? [])
+        : undefined;
+
     if (draft.title !== session.title) {
-      if (hasSubs) {
+      if (matchedSub) {
+        // Editing a sub-resource chunk: keep the session title in sync; the
+        // sub-resource title update below also runs when subTitles changed.
         if (schedule) {
           schedule = updateSessionTitle(schedule, session.id, draft.title);
           next = { ...next, generatedSchedule: schedule };
           touched = true;
         }
       } else {
-        patchResource(session.resourceId, { title: draft.title });
+        // Parent / plain session: rename the resource (and non-chunk sessions).
+        patchResource(
+          session.resourceId,
+          { title: draft.title },
+          { preserveSubChunkTitles: hasSubs },
+        );
       }
+    } else if (
+      !matchedSub &&
+      resource &&
+      draft.title.trim() !== resource.title.trim()
+    ) {
+      // Heal a drifted parent session title (old bug) into the resource.
+      patchResource(
+        session.resourceId,
+        { title: draft.title },
+        { preserveSubChunkTitles: true },
+      );
     }
 
     const prevUrl = (session.url ?? "").trim();
@@ -2375,6 +2413,17 @@ export function StudyPlannerPanel() {
         const nextTitle = draft.subTitles[sub.id];
         if (nextTitle === undefined || nextTitle === sub.title) continue;
         titleById.set(sub.id, { prev: sub.title, next: nextTitle });
+      }
+      // Main Title field on a sub-chunk row renames that sub-resource too.
+      if (
+        matchedSub &&
+        draft.title !== matchedSub.title &&
+        !titleById.has(matchedSub.id)
+      ) {
+        titleById.set(matchedSub.id, {
+          prev: matchedSub.title,
+          next: draft.title,
+        });
       }
       if (titleById.size > 0) {
         next = {
@@ -2458,19 +2507,23 @@ export function StudyPlannerPanel() {
           ) ?? [])
       : [session];
     const hasSubs = Boolean(resource?.subResources?.length);
+    const resourceSubs = resource?.subResources ?? [];
     const sessionIsSubChunk =
-      hasSubs &&
-      Boolean(
-        matchSessionToSubResource(session, resource?.subResources ?? []),
-      );
+      hasSubs && Boolean(matchSessionToSubResource(session, resourceSubs));
     // Session rows that are themselves sub-chunks don't nest the full checklist.
+    const dayHasSubSessions = daySessions.some((item) =>
+      Boolean(matchSessionToSubResource(item, resourceSubs)),
+    );
     const fromDay = hasSubs
       ? subBoxesForDay(resource, daySessions, storedSubs)
       : [];
+    // Day-split: only show subs scheduled that day. Parent-only day: full checklist.
     const fromSubResources = hasSubs
       ? sessionIsSubChunk
         ? []
-        : fromDay
+        : dayHasSubSessions
+          ? fromDay
+          : subBoxesFromSubResources(resource, storedSubs)
       : subBoxesFromSubResources(resource, storedSubs);
     const subs =
       fromSubResources.length > 0
