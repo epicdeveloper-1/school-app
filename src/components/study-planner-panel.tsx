@@ -1784,6 +1784,108 @@ export function StudyPlannerPanel() {
                   </div>
                 ) : null}
               </div>
+              {linked && splitParts[0]?.sessionId === session.id ? (
+                <div className="mt-3 border-t border-border/50 pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="m-0 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      Sub-resources
+                    </p>
+                    <button
+                      type="button"
+                      className={`${btnClass} !px-2 !py-1 text-xs`}
+                      onClick={() =>
+                        addSubResource(linked.subjectId, session.resourceId)
+                      }
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                      Add
+                    </button>
+                  </div>
+                  {(resource?.subResources ?? []).map((sub) => (
+                    <div
+                      key={sub.id}
+                      className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_7rem_auto]"
+                    >
+                      <div>
+                        <label className={labelClass}>Title</label>
+                        <input
+                          className={fieldClass}
+                          placeholder="—"
+                          value={sub.title}
+                          onChange={(e) => {
+                            const nextTitle = e.target.value;
+                            const prevTitle = sub.title;
+                            updateSubResource(
+                              linked.subjectId,
+                              session.resourceId,
+                              sub.id,
+                              { title: nextTitle },
+                            );
+                            // Keep scheduled chunk titles in sync when renamed.
+                            if (
+                              prevTitle.trim() &&
+                              nextTitle !== prevTitle
+                            ) {
+                              const current = planRef.current;
+                              const schedule = current?.generatedSchedule;
+                              if (!current || !schedule) return;
+                              let changed = false;
+                              const days = schedule.days.map((day) => ({
+                                ...day,
+                                sessions: day.sessions.map((s) => {
+                                  if (
+                                    s.resourceId !== session.resourceId ||
+                                    s.title !== prevTitle
+                                  ) {
+                                    return s;
+                                  }
+                                  changed = true;
+                                  return { ...s, title: nextTitle };
+                                }),
+                              }));
+                              if (changed) {
+                                persist({
+                                  ...current,
+                                  generatedSchedule: { ...schedule, days },
+                                });
+                              }
+                            }
+                          }}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelClass}>Hours</label>
+                        <HoursDurationField
+                          value={sub.hours}
+                          placeholder="—"
+                          aria-label={`Hours for ${sub.title || "sub-resource"}`}
+                          onChange={(hours) =>
+                            updateSubResource(
+                              linked.subjectId,
+                              session.resourceId,
+                              sub.id,
+                              { hours },
+                            )
+                          }
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className={`${btnDangerClass} self-end`}
+                        onClick={() =>
+                          removeSubResource(
+                            linked.subjectId,
+                            session.resourceId,
+                            sub.id,
+                          )
+                        }
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {showSplitPanel ? (
                 <div className="mt-3 rounded-md border border-border/60 bg-card/50 p-3">
                   <div className="flex flex-wrap items-end justify-between gap-3">
