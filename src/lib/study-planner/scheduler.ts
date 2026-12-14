@@ -88,6 +88,7 @@ function sortSessionsByResourceOrder(
 interface WorkChunk {
   title: string
   minutes: number
+  subResourceId?: string
 }
 
 interface WorkItem {
@@ -173,7 +174,8 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
         dividable && subs.length > 0
           ? subs.map((sub) => ({
               title: sub.title.trim() || resource.title,
-              minutes: Math.round(Math.max(0, sub.hours ?? 0) * 60)
+              minutes: Math.round(Math.max(0, sub.hours ?? 0) * 60),
+              subResourceId: sub.id
             })).filter((chunk) => chunk.minutes > 0)
           : undefined
 
@@ -441,7 +443,12 @@ function allocateDay(
   /** Dividable resources that already got a partial chunk today — wait for tomorrow. */
   const partialToday = new Set<string>()
 
-  function placeSession(item: WorkItem, mins: number, title = item.title) {
+  function placeSession(
+    item: WorkItem,
+    mins: number,
+    title = item.title,
+    subResourceId?: string
+  ) {
     item.remainingMinutes -= mins
     sessions.push(
       makeSession({
@@ -450,7 +457,8 @@ function allocateDay(
         subjectName: item.subjectName,
         title,
         minutes: mins,
-        url: item.url
+        url: item.url,
+        ...(subResourceId ? { subResourceId } : {})
       })
     )
     used += mins
@@ -483,7 +491,7 @@ function allocateDay(
       while (chunks.length > 0) {
         const chunk = chunks[0]
         if (chunk.minutes > available) break
-        placeSession(item, chunk.minutes, chunk.title)
+        placeSession(item, chunk.minutes, chunk.title, chunk.subResourceId)
         chunks.shift()
         available -= chunk.minutes
         placedAny = true

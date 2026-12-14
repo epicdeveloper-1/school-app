@@ -37,7 +37,10 @@ import {
   type StudyBoardBox,
 } from "@/lib/study-planner/board-overlay";
 import { syncEffortCurves } from "@/lib/study-planner/effort";
-import { subBoxesFromSubResources } from "@/lib/study-planner/sub-resource-boxes";
+import {
+  subBoxesForDay,
+  subBoxesFromSubResources,
+} from "@/lib/study-planner/sub-resource-boxes";
 import {
   applyResourcePriority,
   restorePriorities,
@@ -46,13 +49,19 @@ import {
 } from "@/lib/study-planner/priority";
 import {
   applyResourceSplit,
+  applySubResourceDaySplit,
   collectResourceSplit,
+  collectResourceSplitDays,
+  collectSubResourceDayAssignments,
+  matchSessionToSubResource,
   resourceSplitTotal,
   scaleSplitParts,
   updateScheduledResourceText,
   updateSessionMinutes,
   updateSessionTitle,
+  type ResourceSplitDay,
   type ResourceSplitPart,
+  type SubResourceDayAssignment,
 } from "@/lib/study-planner/schedule-edit";
 import {
   createId,
@@ -388,6 +397,8 @@ function ScheduleSessionEditCard({
   resource,
   linkedSubjectId,
   splitParts,
+  splitDays,
+  subAssignments,
   splitCount,
   splitOpen,
   showSplitPanel,
@@ -401,7 +412,9 @@ function ScheduleSessionEditCard({
   onSetSplitTotal,
   onSetSplitPartMinutes,
   onRemoveSplitPart,
+  onRemoveSplitDay,
   onAddSplitDay,
+  onToggleSubOnDay,
   onOpenSplitEditor,
   onUndoPriority,
   onAddSubResource,
@@ -413,6 +426,8 @@ function ScheduleSessionEditCard({
   resource: Resource | undefined;
   linkedSubjectId: string | undefined;
   splitParts: ResourceSplitPart[];
+  splitDays: ResourceSplitDay[];
+  subAssignments: SubResourceDayAssignment[];
   splitCount: number;
   splitOpen: boolean;
   showSplitPanel: boolean;
@@ -426,7 +441,9 @@ function ScheduleSessionEditCard({
   onSetSplitTotal: (minutes: number) => void;
   onSetSplitPartMinutes: (sessionId: string, minutes: number) => void;
   onRemoveSplitPart: (sessionId: string) => void;
+  onRemoveSplitDay: (date: string) => void;
   onAddSplitDay: (date: string) => void;
+  onToggleSubOnDay: (subId: string, date: string, checked: boolean) => void;
   onOpenSplitEditor: () => void;
   onUndoPriority: () => boolean;
   onAddSubResource: () => void;
@@ -693,52 +710,161 @@ function ScheduleSessionEditCard({
                   ? ` · ${splitCount} days`
                   : " · single day (add more below)"}
               </p>
+              {(resource?.subResources?.length ?? 0) > 0 ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Choose which sub-resources appear on each day.
+                </p>
+              ) : null}
             </div>
-            <label className="block">
-              <span className="mb-1 block text-xs text-muted-foreground">
-                Total time
-              </span>
-              <SessionMinutesField
-                value={totalMinutes}
-                onChange={onSetSplitTotal}
-                aria-label={`Total time for ${session.title || "session"}`}
-                className="w-[6rem]"
-              />
-            </label>
-          </div>
-          <ul className="mt-3 m-0 list-none space-y-2 p-0">
-            {splitParts.map((part) => (
-              <li
-                key={part.sessionId}
-                className="flex flex-wrap items-center gap-2"
-              >
-                <span className="min-w-[7.5rem] flex-1 text-sm text-ink">
-                  {formatShort(part.date)}
+            {(resource?.subResources?.length ?? 0) === 0 ? (
+              <label className="block">
+                <span className="mb-1 block text-xs text-muted-foreground">
+                  Total time
                 </span>
                 <SessionMinutesField
-                  value={part.minutes}
-                  onChange={(minutes) =>
-                    onSetSplitPartMinutes(part.sessionId, minutes)
-                  }
-                  aria-label={`Minutes on ${formatShort(part.date)}`}
+                  value={totalMinutes}
+                  onChange={onSetSplitTotal}
+                  aria-label={`Total time for ${session.title || "session"}`}
+                  className="w-[6rem]"
                 />
-                <button
-                  type="button"
-                  className={`${btnGhostClass} !px-1.5 text-red-700 hover:bg-red-50`}
-                  disabled={splitParts.length <= 1}
-                  aria-label={`Remove ${formatShort(part.date)} from split`}
-                  title={
-                    splitParts.length <= 1
-                      ? "Keep at least one day"
-                      : "Remove this day from the split"
-                  }
-                  onClick={() => onRemoveSplitPart(part.sessionId)}
+              </label>
+            ) : (
+              <div className="text-sm text-muted-foreground">
+                Total {formatDuration(totalMinutes)}
+              </div>
+            )}
+          </div>
+          {(resource?.subResources?.length ?? 0) > 0 ? (
+            <ul className="mt-3 m-0 list-none space-y-3 p-0">
+              {splitDays.map((day) => {
+                const dayMinutes = (resource?.subResources ?? [])
+                  .filter((sub) =>
+                    subAssignments.some(
+                      (a) => a.subId === sub.id && a.date === day.date,
+                    ),
+                  )
+                  .reduce((sum, sub) => {
+                    const hours =
+                      typeof sub.hours === "number" &&
+                      Number.isFinite(sub.hours) &&
+                      sub.hours > 0
+                        ? sub.hours
+                        : 0;
+                    return sum + Math.round(hours * 60);
+                  }, 0);
+                return (
+                  <li
+                    key={day.date}
+                    className="rounded-md border border-border/50 bg-background/60 p-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="min-w-[7.5rem] flex-1 text-sm font-medium text-ink">
+                        {formatShort(day.date)}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {formatDuration(dayMinutes)}
+                      </span>
+                      <button
+                        type="button"
+                        className={`${btnGhostClass} !px-1.5 text-red-700 hover:bg-red-50`}
+                        disabled={splitDays.length <= 1}
+                        aria-label={`Remove ${formatShort(day.date)} from split`}
+                        title={
+                          splitDays.length <= 1
+                            ? "Keep at least one day"
+                            : "Remove this day from the split"
+                        }
+                        onClick={() => onRemoveSplitDay(day.date)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
+                      </button>
+                    </div>
+                    <ul className="mt-2 m-0 list-none space-y-1.5 p-0">
+                      {(resource?.subResources ?? []).map((sub) => {
+                        const checked = subAssignments.some(
+                          (a) => a.subId === sub.id && a.date === day.date,
+                        );
+                        const elsewhere = subAssignments.find(
+                          (a) =>
+                            a.subId === sub.id &&
+                            a.date &&
+                            a.date !== day.date,
+                        );
+                        return (
+                          <li key={sub.id}>
+                            <label className="flex cursor-pointer items-start gap-2 text-sm text-ink">
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={(value) =>
+                                  onToggleSubOnDay(
+                                    sub.id,
+                                    day.date,
+                                    value === true,
+                                  )
+                                }
+                                aria-label={`Put ${sub.title || "sub-resource"} on ${formatShort(day.date)}`}
+                                className="mt-0.5"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate">
+                                  {sub.title.trim() || "Untitled"}
+                                </span>
+                                {elsewhere?.date ? (
+                                  <span className="block text-xs text-muted-foreground">
+                                    Currently on {formatShort(elsewhere.date)}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="shrink-0 text-xs text-muted-foreground">
+                                {typeof sub.hours === "number" &&
+                                sub.hours > 0
+                                  ? formatDuration(Math.round(sub.hours * 60))
+                                  : "—"}
+                              </span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <ul className="mt-3 m-0 list-none space-y-2 p-0">
+              {splitParts.map((part) => (
+                <li
+                  key={part.sessionId}
+                  className="flex flex-wrap items-center gap-2"
                 >
-                  <Trash2 className="size-3.5" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span className="min-w-[7.5rem] flex-1 text-sm text-ink">
+                    {formatShort(part.date)}
+                  </span>
+                  <SessionMinutesField
+                    value={part.minutes}
+                    onChange={(minutes) =>
+                      onSetSplitPartMinutes(part.sessionId, minutes)
+                    }
+                    aria-label={`Minutes on ${formatShort(part.date)}`}
+                  />
+                  <button
+                    type="button"
+                    className={`${btnGhostClass} !px-1.5 text-red-700 hover:bg-red-50`}
+                    disabled={splitParts.length <= 1}
+                    aria-label={`Remove ${formatShort(part.date)} from split`}
+                    title={
+                      splitParts.length <= 1
+                        ? "Keep at least one day"
+                        : "Remove this day from the split"
+                    }
+                    onClick={() => onRemoveSplitPart(part.sessionId)}
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
             <input
               type="date"
@@ -809,6 +935,8 @@ export function StudyPlannerPanel() {
     string | null
   >(null);
   const [splitAddDate, setSplitAddDate] = useState("");
+  /** Extra empty split days (sub-resource mode) before anything is assigned. */
+  const [splitExtraDates, setSplitExtraDates] = useState<string[]>([]);
   const [scheduleDragId, setScheduleDragId] = useState<string | null>(null);
   const [scheduleDragHeight, setScheduleDragHeight] = useState(0);
   const [scheduleDropIndicator, setScheduleDropIndicator] =
@@ -1790,6 +1918,7 @@ export function StudyPlannerPanel() {
     setSplitEditorResourceId(null);
     setSplitEditorAnchorSessionId(null);
     setSplitAddDate("");
+    setSplitExtraDates([]);
   }
 
   function openSplitEditor(resourceId: string, sessionId: string) {
@@ -1803,11 +1932,16 @@ export function StudyPlannerPanel() {
     setSplitEditorResourceId(resourceId);
     setSplitEditorAnchorSessionId(sessionId);
     setSplitAddDate("");
+    setSplitExtraDates([]);
   }
 
   function currentSplitParts(resourceId: string): ResourceSplitPart[] {
     const days = planRef.current?.generatedSchedule?.days ?? [];
     return collectResourceSplit(days, resourceId);
+  }
+
+  function resourceHasSubs(resourceId: string): boolean {
+    return Boolean(findResource(resourceId)?.resource.subResources?.length);
   }
 
   function commitResourceSplit(
@@ -1821,6 +1955,39 @@ export function StudyPlannerPanel() {
       applyResourceSplit(schedule, resourceId, parts),
       resourceId,
     );
+  }
+
+  function commitSubResourceDaySplit(
+    resourceId: string,
+    assignments: SubResourceDayAssignment[],
+  ) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    const found = findResource(resourceId);
+    if (!current || !schedule || !found) return;
+    if (assignments.every((a) => !a.date)) {
+      setStatus("Keep at least one sub-resource on a day.");
+      return;
+    }
+    const nextSchedule = applySubResourceDaySplit(
+      schedule,
+      found.resource,
+      assignments,
+    );
+    persistScheduleEdit(nextSchedule, resourceId);
+    // Drop extra empty dates that now have sessions.
+    const used = new Set(
+      assignments.map((a) => a.date).filter((d): d is string => Boolean(d)),
+    );
+    setSplitExtraDates((prev) => prev.filter((d) => !used.has(d)));
+    // Keep anchor on a remaining session for this resource.
+    const nextParts = collectResourceSplit(nextSchedule.days, resourceId);
+    if (
+      splitEditorAnchorSessionId &&
+      !nextParts.some((p) => p.sessionId === splitEditorAnchorSessionId)
+    ) {
+      setSplitEditorAnchorSessionId(nextParts[0]?.sessionId ?? null);
+    }
   }
 
   function setSplitPartMinutes(
@@ -1854,9 +2021,79 @@ export function StudyPlannerPanel() {
     }
   }
 
+  function removeSplitDay(resourceId: string, date: string) {
+    if (resourceHasSubs(resourceId)) {
+      const found = findResource(resourceId);
+      const days = planRef.current?.generatedSchedule?.days ?? [];
+      const splitDays = collectResourceSplitDays(days, resourceId);
+      const allDates = new Set([
+        ...splitDays.map((d) => d.date),
+        ...splitExtraDates,
+      ]);
+      if (allDates.size <= 1) return;
+      const assignments = collectSubResourceDayAssignments(
+        days,
+        resourceId,
+        found?.resource.subResources ?? [],
+      ).map((a) => (a.date === date ? { ...a, date: null } : a));
+      setSplitExtraDates((prev) => prev.filter((d) => d !== date));
+      commitSubResourceDaySplit(resourceId, assignments);
+      return;
+    }
+    const parts = currentSplitParts(resourceId);
+    const onDay = parts.filter((part) => part.date === date);
+    if (onDay.length === 0 || parts.length - onDay.length < 1) return;
+    const next = parts.filter((part) => part.date !== date);
+    commitResourceSplit(resourceId, next);
+    if (
+      splitEditorAnchorSessionId &&
+      onDay.some((part) => part.sessionId === splitEditorAnchorSessionId)
+    ) {
+      setSplitEditorAnchorSessionId(next[0]?.sessionId ?? null);
+    }
+  }
+
+  function toggleSubOnSplitDay(
+    resourceId: string,
+    subId: string,
+    date: string,
+    checked: boolean,
+  ) {
+    const found = findResource(resourceId);
+    const days = planRef.current?.generatedSchedule?.days ?? [];
+    const assignments = collectSubResourceDayAssignments(
+      days,
+      resourceId,
+      found?.resource.subResources ?? [],
+    ).map((a) => {
+      if (a.subId !== subId) return a;
+      if (checked) return { ...a, date };
+      if (a.date === date) return { ...a, date: null };
+      return a;
+    });
+    commitSubResourceDaySplit(resourceId, assignments);
+  }
+
   function addSplitDay(resourceId: string, date: string) {
     const iso = date.trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return;
+
+    if (resourceHasSubs(resourceId)) {
+      const days = planRef.current?.generatedSchedule?.days ?? [];
+      const existing = collectResourceSplitDays(days, resourceId);
+      if (
+        existing.some((d) => d.date === iso) ||
+        splitExtraDates.includes(iso)
+      ) {
+        setStatus("That day already has this resource.");
+        return;
+      }
+      setSplitExtraDates((prev) => [...prev, iso].sort());
+      setSplitAddDate("");
+      setScheduleDayOpenOverrides((prev) => ({ ...prev, [iso]: true }));
+      return;
+    }
+
     const parts = currentSplitParts(resourceId);
     if (parts.some((part) => part.date === iso)) {
       setStatus("That day already has this resource.");
@@ -2164,15 +2401,28 @@ export function StudyPlannerPanel() {
         };
         if (schedule) {
           let days = schedule.days;
-          for (const { prev, next: nextTitle } of titleById.values()) {
-            if (!prev.trim() || nextTitle === prev) continue;
+          for (const [subId, { prev, next: nextTitle }] of titleById) {
+            if (nextTitle === prev) continue;
             days = days.map((day) => ({
               ...day,
-              sessions: day.sessions.map((s) =>
-                s.resourceId === session.resourceId && s.title === prev
-                  ? { ...s, title: nextTitle }
-                  : s,
-              ),
+              sessions: day.sessions.map((s) => {
+                if (s.resourceId !== session.resourceId) return s;
+                if (s.subResourceId === subId) {
+                  return { ...s, title: nextTitle };
+                }
+                if (
+                  !s.subResourceId &&
+                  prev.trim() &&
+                  s.title === prev
+                ) {
+                  return {
+                    ...s,
+                    title: nextTitle,
+                    subResourceId: subId,
+                  };
+                }
+                return s;
+              }),
             }));
           }
           schedule = { ...schedule, days };
@@ -2195,24 +2445,90 @@ export function StudyPlannerPanel() {
     const resource = linked?.resource;
     const storedSubs = (plan?.resourceSubboxes?.[session.resourceId] ??
       []) as SubBox[];
-    const fromSubResources = subBoxesFromSubResources(resource, storedSubs);
+    const scheduleDays = plan?.generatedSchedule?.days ?? [];
+    const sessionDate =
+      scheduleDays.find((day) =>
+        day.sessions.some((item) => item.id === session.id),
+      )?.date ?? "";
+    const daySessions = sessionDate
+      ? (scheduleDays
+          .find((day) => day.date === sessionDate)
+          ?.sessions.filter(
+            (item) => item.resourceId === session.resourceId,
+          ) ?? [])
+      : [session];
+    const hasSubs = Boolean(resource?.subResources?.length);
+    const sessionIsSubChunk =
+      hasSubs &&
+      Boolean(
+        matchSessionToSubResource(session, resource?.subResources ?? []),
+      );
+    // Session rows that are themselves sub-chunks don't nest the full checklist.
+    const fromDay = hasSubs
+      ? subBoxesForDay(resource, daySessions, storedSubs)
+      : [];
+    const fromSubResources = hasSubs
+      ? sessionIsSubChunk
+        ? []
+        : fromDay
+      : subBoxesFromSubResources(resource, storedSubs);
     const subs =
-      fromSubResources.length > 0 ? fromSubResources : storedSubs;
+      fromSubResources.length > 0
+        ? fromSubResources
+        : hasSubs
+          ? []
+          : storedSubs;
     const isExpanded =
       scheduleEditing && editingSessionId === session.id;
     const splitParts = isExpanded
-      ? collectResourceSplit(
-          plan?.generatedSchedule?.days ?? [],
-          session.resourceId,
-        )
+      ? collectResourceSplit(scheduleDays, session.resourceId)
       : [];
-    const splitCount = splitParts.length;
+    const scheduledSplitDays = isExpanded
+      ? collectResourceSplitDays(scheduleDays, session.resourceId)
+      : [];
+    const extraDays: ResourceSplitDay[] =
+      isExpanded && splitEditorResourceId === session.resourceId
+        ? splitExtraDates
+            .filter(
+              (date) => !scheduledSplitDays.some((day) => day.date === date),
+            )
+            .map((date) => ({ date, minutes: 0, sessionIds: [] }))
+        : [];
+    const splitDays = [...scheduledSplitDays, ...extraDays].sort((a, b) =>
+      a.date.localeCompare(b.date),
+    );
+    const subAssignments =
+      isExpanded && hasSubs
+        ? collectSubResourceDayAssignments(
+            scheduleDays,
+            session.resourceId,
+            resource?.subResources ?? [],
+          )
+        : [];
+    const splitCount = hasSubs
+      ? Math.max(splitDays.length, scheduledSplitDays.length)
+      : splitParts.length;
     const splitOpen =
       splitEditorResourceId === session.resourceId &&
       splitEditorAnchorSessionId === session.id;
-    const showSplitPanel = isExpanded && splitOpen && splitCount > 0;
-    const totalMinutes =
-      splitCount > 0 ? resourceSplitTotal(splitParts) : session.minutes;
+    const showSplitPanel =
+      isExpanded &&
+      splitOpen &&
+      (hasSubs ? splitDays.length > 0 : splitParts.length > 0);
+    const totalMinutes = hasSubs
+      ? (resource?.subResources ?? []).reduce((sum, sub) => {
+          if (
+            typeof sub.hours !== "number" ||
+            !Number.isFinite(sub.hours) ||
+            sub.hours <= 0
+          ) {
+            return sum;
+          }
+          return sum + Math.round(sub.hours * 60);
+        }, 0)
+      : splitParts.length > 0
+        ? resourceSplitTotal(splitParts)
+        : session.minutes;
 
     if (isExpanded) {
       return (
@@ -2230,6 +2546,8 @@ export function StudyPlannerPanel() {
               resource={resource}
               linkedSubjectId={linked?.subjectId}
               splitParts={splitParts}
+              splitDays={splitDays}
+              subAssignments={subAssignments}
               splitCount={splitCount}
               splitOpen={splitOpen}
               showSplitPanel={showSplitPanel}
@@ -2260,8 +2578,19 @@ export function StudyPlannerPanel() {
               onRemoveSplitPart={(partSessionId) =>
                 removeSplitPart(session.resourceId, partSessionId)
               }
+              onRemoveSplitDay={(date) =>
+                removeSplitDay(session.resourceId, date)
+              }
               onAddSplitDay={(date) =>
                 addSplitDay(session.resourceId, date)
+              }
+              onToggleSubOnDay={(subId, date, checked) =>
+                toggleSubOnSplitDay(
+                  session.resourceId,
+                  subId,
+                  date,
+                  checked,
+                )
               }
               onOpenSplitEditor={() =>
                 openSplitEditor(session.resourceId, session.id)
@@ -2437,10 +2766,14 @@ export function StudyPlannerPanel() {
     const stored = (plan?.resourceSubboxes?.[box.resourceId] ??
       []) as SubBox[];
     const resource = findResource(box.resourceId)?.resource;
-    const fromResource = subBoxesFromSubResources(resource, stored);
+    const subIds = new Set(
+      (resource?.subResources ?? []).map((sub) => sub.id),
+    );
     const derivedIds = new Set(derivedSubs.map((sub) => sub.id));
-    const extras = (fromResource.length > 0 ? fromResource : stored).filter(
-      (sub) => !derivedIds.has(sub.id),
+    // Session children already express that day's sub-resources — only keep
+    // truly manual extras, never re-add every sub-resource.
+    const extras = stored.filter(
+      (sub) => !derivedIds.has(sub.id) && !subIds.has(sub.id),
     );
     const subs = [...derivedSubs, ...extras];
     const firstSession = plan?.generatedSchedule?.days

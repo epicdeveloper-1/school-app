@@ -129,6 +129,8 @@ export interface ScheduleSession {
   isReview?: boolean
   /** Shared with weekly board when showOnBoard is on. */
   done?: boolean
+  /** When set, this session is one sub-resource chunk (stable across renames). */
+  subResourceId?: string
 }
 
 export interface ScheduleDay {

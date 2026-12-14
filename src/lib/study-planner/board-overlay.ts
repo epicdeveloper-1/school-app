@@ -12,6 +12,7 @@ export type StudyBoardSessionChild = {
   done: boolean;
   estimateMinutes: number;
   url?: string;
+  subResourceId?: string;
 };
 
 export type StudyBoardBox = {
@@ -106,6 +107,7 @@ function shouldNestSessions(
   if (sessions.length === 0) return false;
   const subs = resource?.subResources ?? [];
   if (subs.length === 0) return false;
+  if (sessions.some((session) => Boolean(session.subResourceId))) return true;
   const parentTitle = (resource?.title ?? "").trim().toLowerCase();
   // Nest when Generate placed sub-resource chunks (titles differ from parent)
   // or multiple pieces share the day.
@@ -152,6 +154,9 @@ function boxFromSessionGroup(
     done: Boolean(session.done),
     estimateMinutes: session.minutes,
     ...(session.url ? { url: session.url } : {}),
+    ...(session.subResourceId
+      ? { subResourceId: session.subResourceId }
+      : {}),
   }));
   const estimateMinutes = children.reduce(
     (sum, child) => sum + child.estimateMinutes,

@@ -173,7 +173,7 @@ import {
 } from "@/lib/study-planner/client-api";
 import {
   findPlanResource,
-  subBoxesFromSubResources,
+  subBoxesForDay,
 } from "@/lib/study-planner/sub-resource-boxes";
 import type { Plan as StudyPlan } from "@/lib/study-planner/types";
 import {
@@ -1870,19 +1870,29 @@ export function WeeklyStrategyBoard() {
         row.item.planId,
         row.item.resourceId,
       );
+      const studyPlan = studyPlans.find((p) => p.id === row.item.planId);
+      const resource = findPlanResource(studyPlan, row.item.resourceId);
+      const subIds = new Set(
+        (resource?.subResources ?? []).map((sub) => sub.id),
+      );
       if (derived.length > 0) {
         const derivedIds = new Set(derived.map((sub) => sub.id));
-        const manual = stored.filter((sub) => !derivedIds.has(sub.id));
+        // Only keep truly manual rows — never re-add every sub-resource.
+        const manual = stored.filter(
+          (sub) => !derivedIds.has(sub.id) && !subIds.has(sub.id),
+        );
         return [...derived, ...manual];
       }
-      // Resource editor sub-resources → nested board sub-boxes (Quiz 1…).
-      const studyPlan = studyPlans.find((p) => p.id === row.item.planId);
-      const fromSubResources = subBoxesFromSubResources(
-        findPlanResource(studyPlan, row.item.resourceId),
-        stored,
-      );
-      if (fromSubResources.length > 0) return fromSubResources;
-      if (stored.length > 0) return stored;
+      // Flat parent row: only subs scheduled on this day.
+      const daySessions =
+        studyPlan?.generatedSchedule?.days.find(
+          (day) => day.date === row.item.date,
+        )?.sessions.filter(
+          (session) => session.resourceId === row.item.resourceId,
+        ) ?? [];
+      const fromDay = subBoxesForDay(resource, daySessions, stored);
+      if (fromDay.length > 0) return fromDay;
+      if (stored.length > 0 && subIds.size === 0) return stored;
       // Legacy: older session-keyed entries on the week plan.
       const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
       const source = week === weekOf ? plan : planForWeek(week);
