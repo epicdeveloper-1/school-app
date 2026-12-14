@@ -44,14 +44,58 @@ export interface PlanSettings {
   defaultDayEnd: string | null
 }
 
+/** Timed piece under a resource; parent hours roll up from these. */
+export interface SubResource {
+  id: string
+  title: string
+  hours?: number
+}
+
 export interface Resource {
   id: string
   title: string
   url?: string
   hours?: number
   priority?: number
-  /** When true, Generate may split this resource across days in 15m chunks. */
+  /**
+   * When true, Generate may split across days. With sub-resources, splits are
+   * whole sub-resources; otherwise 15m chunks.
+   */
   dividable?: boolean
+  /** Optional pieces; total hours is their sum. */
+  subResources?: SubResource[]
+}
+
+/** Sum of sub-resource hours; undefined when none have time. */
+export function subResourceHoursSum(
+  subs: SubResource[] | undefined
+): number | undefined {
+  if (!subs || subs.length === 0) return undefined
+  let sum = 0
+  let any = false
+  for (const sub of subs) {
+    if (typeof sub.hours === 'number' && Number.isFinite(sub.hours) && sub.hours > 0) {
+      sum += sub.hours
+      any = true
+    }
+  }
+  return any ? sum : undefined
+}
+
+/** Keep `hours` in sync when sub-resources are present. */
+export function withSubResourceHoursRollup(resource: Resource): Resource {
+  const subs = resource.subResources
+  if (!subs || subs.length === 0) {
+    if (resource.subResources === undefined) return resource
+    const next = { ...resource }
+    delete next.subResources
+    return next
+  }
+  const hours = subResourceHoursSum(subs)
+  const next: Resource = { ...resource, subResources: subs }
+  if (hours == null) delete next.hours
+  else next.hours = hours
+  return next
 }
 
 /** Reference links (textbook, syllabus, drive folder) — not scheduled. */

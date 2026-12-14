@@ -38,11 +38,14 @@ import {
   collectResourceSplit,
   resourceSplitTotal,
   scaleSplitParts,
+  updateScheduledResourceText,
   updateSessionMinutes,
+  updateSessionTitle,
   type ResourceSplitPart,
 } from "@/lib/study-planner/schedule-edit";
 import {
   createId,
+  withSubResourceHoursRollup,
   type DayAvailability,
   type GenerateProgress,
   type MiscResource,
@@ -52,6 +55,7 @@ import {
   type Resource,
   type ResourceSubBox,
   type ScheduleSession,
+  type SubResource,
   type Subject,
   type SubjectEffortCurve,
   type Weekday,
@@ -727,10 +731,10 @@ export function StudyPlannerPanel() {
     persist(next);
   }
 
-  function updateResource(
+  function mapResource(
     subjectId: string,
     resourceId: string,
-    patch: Partial<Resource>,
+    mapFn: (resource: Resource) => Resource,
   ) {
     if (subjectDraftRef.current?.id === subjectId) {
       setSubjectDraft((prev) => {
@@ -738,7 +742,7 @@ export function StudyPlannerPanel() {
           ? {
               ...prev,
               resources: prev.resources.map((r) =>
-                r.id === resourceId ? { ...r, ...patch } : r,
+                r.id === resourceId ? mapFn(r) : r,
               ),
             }
           : prev;
@@ -756,13 +760,61 @@ export function StudyPlannerPanel() {
           ? {
               ...s,
               resources: s.resources.map((r) =>
-                r.id === resourceId ? { ...r, ...patch } : r,
+                r.id === resourceId ? mapFn(r) : r,
               ),
             }
           : s,
       ),
     };
     persist(next);
+  }
+
+  function updateResource(
+    subjectId: string,
+    resourceId: string,
+    patch: Partial<Resource>,
+  ) {
+    mapResource(subjectId, resourceId, (r) => ({ ...r, ...patch }));
+  }
+
+  function addSubResource(subjectId: string, resourceId: string) {
+    const sub: SubResource = { id: createId("subres"), title: "" };
+    mapResource(subjectId, resourceId, (r) =>
+      withSubResourceHoursRollup({
+        ...r,
+        subResources: [...(r.subResources ?? []), sub],
+      }),
+    );
+  }
+
+  function updateSubResource(
+    subjectId: string,
+    resourceId: string,
+    subId: string,
+    patch: Partial<SubResource>,
+  ) {
+    mapResource(subjectId, resourceId, (r) =>
+      withSubResourceHoursRollup({
+        ...r,
+        subResources: (r.subResources ?? []).map((sub) =>
+          sub.id === subId ? { ...sub, ...patch } : sub,
+        ),
+      }),
+    );
+  }
+
+  function removeSubResource(
+    subjectId: string,
+    resourceId: string,
+    subId: string,
+  ) {
+    mapResource(subjectId, resourceId, (r) => {
+      const subs = (r.subResources ?? []).filter((sub) => sub.id !== subId);
+      return withSubResourceHoursRollup({
+        ...r,
+        subResources: subs.length > 0 ? subs : undefined,
+      });
+    });
   }
 
   function updateResourcePriority(
@@ -1193,8 +1245,14 @@ export function StudyPlannerPanel() {
     if (!current) return;
     let next: Plan = { ...current, generatedSchedule: schedule };
     if (resourceId) {
-      const parts = collectResourceSplit(schedule.days, resourceId);
-      next = syncResourceHours(next, resourceId, resourceSplitTotal(parts));
+      const resource = current.subjects
+        .flatMap((subject) => subject.resources)
+        .find((entry) => entry.id === resourceId);
+      // Sub-resources own the hours rollup; don't overwrite from schedule edits.
+      if (!resource?.subResources?.length) {
+        const parts = collectResourceSplit(schedule.days, resourceId);
+        next = syncResourceHours(next, resourceId, resourceSplitTotal(parts));
+      }
     }
     persist(next);
   }
@@ -1215,6 +1273,71 @@ export function StudyPlannerPanel() {
       updateSessionMinutes(schedule, sessionId, minutes),
       resourceId,
     );
+  }
+
+  function findResource(
+    resourceId: string,
+  ): { subjectId: string; resource: Resource } | null {
+    const current = planRef.current;
+    if (!current) return null;
+    for (const subject of current.subjects) {
+      const resource = subject.resources.find((r) => r.id === resourceId);
+      if (resource) return { subjectId: subject.id, resource };
+    }
+    return null;
+  }
+
+  /** Edit title/link on the schedule and keep the subject resource in sync. */
+  function updateScheduledResource(
+    resourceId: string,
+    patch: Partial<Pick<Resource, "title" | "url" | "dividable">>,
+  ) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    if (!current || !schedule) return;
+
+    const textPatch =
+      patch.title !== undefined || patch.url !== undefined
+        ? {
+            ...(patch.title !== undefined ? { title: patch.title } : {}),
+            ...(patch.url !== undefined
+              ? { url: patch.url ?? null }
+              : {}),
+          }
+        : null;
+
+    const nextSchedule = textPatch
+      ? updateScheduledResourceText(schedule, resourceId, textPatch)
+      : schedule;
+
+    const subjects = current.subjects.map((subject) => ({
+      ...subject,
+      resources: subject.resources.map((resource) => {
+        if (resource.id !== resourceId) return resource;
+        const next = { ...resource, ...patch };
+        if (patch.url !== undefined) {
+          const trimmed = patch.url?.trim() ?? "";
+          if (trimmed) next.url = trimmed;
+          else delete next.url;
+        }
+        return next;
+      }),
+    }));
+
+    persist({
+      ...current,
+      subjects,
+      generatedSchedule: nextSchedule,
+    });
+  }
+
+  function updateScheduledResourcePriority(
+    resourceId: string,
+    priority: number | undefined,
+  ) {
+    const found = findResource(resourceId);
+    if (!found) return;
+    updateResourcePriority(found.subjectId, resourceId, priority);
   }
 
   function closeSplitEditor() {
@@ -1460,6 +1583,8 @@ export function StudyPlannerPanel() {
     const done = Boolean(session.done);
     const subs = (plan?.resourceSubboxes?.[session.resourceId] ??
       []) as SubBox[];
+    const linked = findResource(session.resourceId);
+    const resource = linked?.resource;
     const splitParts = scheduleEditing
       ? collectResourceSplit(
           plan?.generatedSchedule?.days ?? [],
@@ -1472,6 +1597,303 @@ export function StudyPlannerPanel() {
       splitEditorAnchorSessionId === session.id;
     const showSplitPanel =
       scheduleEditing && splitOpen && splitCount > 0;
+    const totalMinutes =
+      splitCount > 0 ? resourceSplitTotal(splitParts) : session.minutes;
+
+    if (scheduleEditing) {
+      return (
+        <div className="py-2 text-sm">
+          <div className="flex items-start gap-2">
+            <Checkbox
+              checked={done}
+              onCheckedChange={() => toggleSessionDone(session.id)}
+              className="mt-2.5"
+              aria-label={`Mark ${session.subjectName}: ${session.title} complete`}
+            />
+            <div
+              className="min-w-0 flex-1 rounded-lg border border-border/70 bg-background/80 p-3"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <strong
+                  className="text-sm"
+                  style={color ? { color } : undefined}
+                >
+                  {session.subjectName}
+                </strong>
+                {session.isReview ? (
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">
+                    review
+                  </span>
+                ) : null}
+                {splitCount > 1 ? (
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                    {splitCount}-day split
+                  </span>
+                ) : null}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1.2fr)_7rem_5rem_auto]">
+                <div>
+                  <label className={labelClass}>Title</label>
+                  <input
+                    className={fieldClass}
+                    placeholder="—"
+                    value={session.title}
+                    onChange={(e) => {
+                      const title = e.target.value;
+                      // Sub-resource chunks keep distinct titles per session.
+                      if (resource?.subResources?.length) {
+                        const current = planRef.current;
+                        const schedule = current?.generatedSchedule;
+                        if (!current || !schedule) return;
+                        persist({
+                          ...current,
+                          generatedSchedule: updateSessionTitle(
+                            schedule,
+                            session.id,
+                            title,
+                          ),
+                        });
+                        return;
+                      }
+                      updateScheduledResource(session.resourceId, { title });
+                    }}
+                    aria-label={`Title for ${session.subjectName} session`}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Link</label>
+                  <div className="flex gap-2">
+                    <input
+                      className={fieldClass}
+                      placeholder="—"
+                      value={session.url ?? ""}
+                      onChange={(e) =>
+                        updateScheduledResource(session.resourceId, {
+                          url: e.target.value || undefined,
+                        })
+                      }
+                      aria-label={`Link for ${session.title || "session"}`}
+                    />
+                    {session.url ? (
+                      <a
+                        href={session.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="Open link"
+                        title="Open link"
+                        className={`${btnClass} shrink-0 !px-2 no-underline`}
+                      >
+                        <ExternalLink className="size-3.5" aria-hidden />
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+                <div>
+                  <label className={labelClass}>
+                    {splitCount > 1 ? "This day" : "Hours"}
+                  </label>
+                  <SessionMinutesField
+                    value={session.minutes}
+                    onChange={(minutes) =>
+                      setSessionDuration(session.id, minutes)
+                    }
+                    aria-label={`Duration for ${session.title || "session"}`}
+                    className="w-full"
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Priority</label>
+                  <input
+                    className={fieldClass}
+                    type="number"
+                    min={1}
+                    placeholder="—"
+                    value={resource?.priority ?? ""}
+                    disabled={!resource}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      updateScheduledResourcePriority(
+                        session.resourceId,
+                        raw === "" ? undefined : Number(raw),
+                      );
+                    }}
+                    onKeyDown={(e) => {
+                      if (
+                        (e.ctrlKey || e.metaKey) &&
+                        !e.altKey &&
+                        !e.shiftKey &&
+                        (e.key === "z" || e.key === "Z")
+                      ) {
+                        if (undoResourcePriority()) e.preventDefault();
+                      }
+                    }}
+                    aria-label={`Priority for ${session.title || "session"}`}
+                  />
+                </div>
+                <div className="flex items-end gap-1.5">
+                  <button
+                    type="button"
+                    className={`${btnClass} !px-2 ${
+                      splitEditorResourceId === session.resourceId
+                        ? "border-ink/40 bg-muted"
+                        : ""
+                    }`}
+                    aria-expanded={splitOpen}
+                    aria-label={`Adjust day split for ${session.title || "session"}`}
+                    title="Adjust how this resource is split across days"
+                    onClick={() =>
+                      openSplitEditor(session.resourceId, session.id)
+                    }
+                  >
+                    <SplitSquareHorizontal className="size-3.5" aria-hidden />
+                  </button>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                  <Checkbox
+                    checked={Boolean(resource?.dividable)}
+                    disabled={!resource}
+                    onCheckedChange={(checked) =>
+                      updateScheduledResource(session.resourceId, {
+                        dividable: checked === true,
+                      })
+                    }
+                    aria-label={`Dividable for ${session.title || "session"}`}
+                  />
+                  <span>
+                    Dividable across days
+                    {resource?.subResources?.length
+                      ? " (by sub-resource)"
+                      : ""}
+                  </span>
+                </label>
+                {splitCount > 1 ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                      Total
+                    </span>
+                    <SessionMinutesField
+                      value={totalMinutes}
+                      onChange={(minutes) =>
+                        setSplitTotalMinutes(session.resourceId, minutes)
+                      }
+                      aria-label={`Total time for ${session.title || "session"}`}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              {showSplitPanel ? (
+                <div className="mt-3 rounded-md border border-border/60 bg-card/50 p-3">
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                      <p className="m-0 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                        Day split
+                      </p>
+                      <p className="mt-0.5 text-sm text-ink">
+                        {session.title.trim() || "Untitled"}
+                        {splitCount > 1
+                          ? ` · ${splitCount} days`
+                          : " · single day (add more below)"}
+                      </p>
+                    </div>
+                    <label className="block">
+                      <span className="mb-1 block text-xs text-muted-foreground">
+                        Total time
+                      </span>
+                      <SessionMinutesField
+                        value={totalMinutes}
+                        onChange={(minutes) =>
+                          setSplitTotalMinutes(session.resourceId, minutes)
+                        }
+                        aria-label={`Total time for ${session.title || "session"}`}
+                        className="w-[6rem]"
+                      />
+                    </label>
+                  </div>
+                  <ul className="mt-3 m-0 list-none space-y-2 p-0">
+                    {splitParts.map((part) => (
+                      <li
+                        key={part.sessionId}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="min-w-[7.5rem] flex-1 text-sm text-ink">
+                          {formatShort(part.date)}
+                        </span>
+                        <SessionMinutesField
+                          value={part.minutes}
+                          onChange={(minutes) =>
+                            setSplitPartMinutes(
+                              session.resourceId,
+                              part.sessionId,
+                              minutes,
+                            )
+                          }
+                          aria-label={`Minutes on ${formatShort(part.date)}`}
+                        />
+                        <button
+                          type="button"
+                          className={`${btnGhostClass} !px-1.5 text-red-700 hover:bg-red-50`}
+                          disabled={splitParts.length <= 1}
+                          aria-label={`Remove ${formatShort(part.date)} from split`}
+                          title={
+                            splitParts.length <= 1
+                              ? "Keep at least one day"
+                              : "Remove this day from the split"
+                          }
+                          onClick={() =>
+                            removeSplitPart(
+                              session.resourceId,
+                              part.sessionId,
+                            )
+                          }
+                        >
+                          <Trash2 className="size-3.5" aria-hidden />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+                    <input
+                      type="date"
+                      className="rounded-md border border-border bg-background px-2 py-1.5 text-sm text-ink"
+                      value={splitAddDate}
+                      onChange={(e) => setSplitAddDate(e.target.value)}
+                      aria-label="Date to add to split"
+                    />
+                    <button
+                      type="button"
+                      className={btnClass}
+                      disabled={!splitAddDate}
+                      onClick={() =>
+                        addSplitDay(session.resourceId, splitAddDate)
+                      }
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Plus className="size-3.5" aria-hidden />
+                        Add day
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+          {subs.length > 0 ? (
+            <div className="mt-1.5 ml-9 border-l border-seafoam/40 pl-2.5">
+              <SubBoxList
+                listKey={`study:${plan?.id ?? ""}:${session.resourceId}:${session.id}`}
+                items={subs}
+                onChange={(next) =>
+                  setSessionResourceSubboxes(session.resourceId, next)
+                }
+              />
+            </div>
+          ) : null}
+        </div>
+      );
+    }
 
     return (
       <div className="py-2 text-sm">
@@ -1510,140 +1932,12 @@ export function StudyPlannerPanel() {
                   <ExternalLink className="size-3.5" />
                 </a>
               )}
-              {scheduleEditing && splitCount > 1 ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground no-underline">
-                  {splitCount}-day split
-                </span>
-              ) : null}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {scheduleEditing ? (
-              <>
-                <SessionMinutesField
-                  value={session.minutes}
-                  onChange={(minutes) =>
-                    setSessionDuration(session.id, minutes)
-                  }
-                  aria-label={`Duration for ${session.title}`}
-                />
-                <button
-                  type="button"
-                  className={`${btnGhostClass} !px-1.5 ${
-                    splitEditorResourceId === session.resourceId
-                      ? "bg-card/70 text-ink"
-                      : ""
-                  }`}
-                  aria-expanded={splitOpen}
-                  aria-label={`Adjust day split for ${session.title}`}
-                  title="Adjust how this resource is split across days"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    openSplitEditor(session.resourceId, session.id);
-                  }}
-                >
-                  <SplitSquareHorizontal className="size-3.5" aria-hidden />
-                </button>
-              </>
-            ) : (
-              <span className="text-muted-foreground">
-                {formatDuration(session.minutes)}
-              </span>
-            )}
-          </div>
+          <span className="shrink-0 text-muted-foreground">
+            {formatDuration(session.minutes)}
+          </span>
         </div>
-        {showSplitPanel ? (
-          <div
-            className="mt-2 ml-7 rounded-md border border-border/70 bg-background/90 p-3"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="m-0 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                  Day split
-                </p>
-                <p className="mt-0.5 text-sm text-ink">
-                  {session.title}
-                  {splitCount > 1
-                    ? ` · ${splitCount} days`
-                    : " · single day (add more below)"}
-                </p>
-              </div>
-              <label className="block">
-                <span className="mb-1 block text-xs text-muted-foreground">
-                  Total time
-                </span>
-                <SessionMinutesField
-                  value={resourceSplitTotal(splitParts)}
-                  onChange={(minutes) =>
-                    setSplitTotalMinutes(session.resourceId, minutes)
-                  }
-                  aria-label={`Total time for ${session.title}`}
-                  className="w-[6rem]"
-                />
-              </label>
-            </div>
-            <ul className="mt-3 m-0 list-none space-y-2 p-0">
-              {splitParts.map((part) => (
-                <li
-                  key={part.sessionId}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <span className="min-w-[7.5rem] flex-1 text-sm text-ink">
-                    {formatShort(part.date)}
-                  </span>
-                  <SessionMinutesField
-                    value={part.minutes}
-                    onChange={(minutes) =>
-                      setSplitPartMinutes(
-                        session.resourceId,
-                        part.sessionId,
-                        minutes,
-                      )
-                    }
-                    aria-label={`Minutes on ${formatShort(part.date)}`}
-                  />
-                  <button
-                    type="button"
-                    className={`${btnGhostClass} !px-1.5 text-red-700 hover:bg-red-50`}
-                    disabled={splitParts.length <= 1}
-                    aria-label={`Remove ${formatShort(part.date)} from split`}
-                    title={
-                      splitParts.length <= 1
-                        ? "Keep at least one day"
-                        : "Remove this day from the split"
-                    }
-                    onClick={() =>
-                      removeSplitPart(session.resourceId, part.sessionId)
-                    }
-                  >
-                    <Trash2 className="size-3.5" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
-              <input
-                type="date"
-                className="rounded-md border border-border bg-background px-2 py-1.5 text-sm text-ink"
-                value={splitAddDate}
-                onChange={(e) => setSplitAddDate(e.target.value)}
-                aria-label="Date to add to split"
-              />
-              <button
-                type="button"
-                className={btnClass}
-                disabled={!splitAddDate}
-                onClick={() => addSplitDay(session.resourceId, splitAddDate)}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Plus className="size-3.5" aria-hidden />
-                  Add day
-                </span>
-              </button>
-            </div>
-          </div>
-        ) : null}
         {subs.length > 0 ? (
           <div className="mt-1.5 ml-7 border-l border-seafoam/40 pl-2.5">
             <SubBoxList
@@ -2318,11 +2612,15 @@ export function StudyPlannerPanel() {
                       Only the title is required. Link, hours (`2.5h`, `2h
                       30m`, `150m`), and priority (1 = highest) are optional.
                       Claiming a taken rank shifts the rest down — Ctrl+Z
-                      undoes. Dividable lets Generate split a resource across
-                      days in 15m chunks (off by default).
+                      undoes. Add sub-resources to break a resource into
+                      pieces — total hours is their sum. Dividable splits
+                      across days by whole sub-resources when present,
+                      otherwise in 15m chunks (off by default).
                     </HelperText>
 
-                    {editingSubject.resources.map((r) => (
+                    {editingSubject.resources.map((r) => {
+                      const hasSubs = (r.subResources?.length ?? 0) > 0;
+                      return (
                       <div
                         key={r.id}
                         className="mt-3 rounded-lg border border-border/70 bg-background/80 p-3"
@@ -2355,17 +2653,30 @@ export function StudyPlannerPanel() {
                             />
                           </div>
                           <div>
-                            <label className={labelClass}>Hours</label>
-                            <HoursDurationField
-                              value={r.hours}
-                              placeholder="—"
-                              aria-label={`Hours for ${r.title || "resource"}`}
-                              onChange={(hours) =>
-                                updateResource(editingSubject.id, r.id, {
-                                  hours,
-                                })
-                              }
-                            />
+                            <label className={labelClass}>
+                              {hasSubs ? "Total hours" : "Hours"}
+                            </label>
+                            {hasSubs ? (
+                              <input
+                                className={`${fieldClass} text-muted-foreground`}
+                                readOnly
+                                value={hoursToDisplay(r.hours)}
+                                placeholder="—"
+                                aria-label={`Total hours for ${r.title || "resource"} (sum of sub-resources)`}
+                                title="Sum of sub-resource hours"
+                              />
+                            ) : (
+                              <HoursDurationField
+                                value={r.hours}
+                                placeholder="—"
+                                aria-label={`Hours for ${r.title || "resource"}`}
+                                onChange={(hours) =>
+                                  updateResource(editingSubject.id, r.id, {
+                                    hours,
+                                  })
+                                }
+                              />
+                            )}
                           </div>
                           <div>
                             <label className={labelClass}>Priority</label>
@@ -2417,10 +2728,86 @@ export function StudyPlannerPanel() {
                             }
                             aria-label={`Dividable for ${r.title || "resource"}`}
                           />
-                          <span>Dividable across days</span>
+                          <span>
+                            Dividable across days
+                            {hasSubs
+                              ? " (by sub-resource)"
+                              : ""}
+                          </span>
                         </label>
+
+                        <div className="mt-3 border-t border-border/50 pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="m-0 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                              Sub-resources
+                            </p>
+                            <button
+                              type="button"
+                              className={`${btnClass} !px-2 !py-1 text-xs`}
+                              onClick={() =>
+                                addSubResource(editingSubject.id, r.id)
+                              }
+                            >
+                              <Plus className="size-3.5" aria-hidden />
+                              Add
+                            </button>
+                          </div>
+                          {(r.subResources ?? []).map((sub) => (
+                            <div
+                              key={sub.id}
+                              className="mt-2 grid gap-2 sm:grid-cols-[minmax(0,1fr)_7rem_auto]"
+                            >
+                              <div>
+                                <label className={labelClass}>Title</label>
+                                <input
+                                  className={fieldClass}
+                                  placeholder="—"
+                                  value={sub.title}
+                                  onChange={(e) =>
+                                    updateSubResource(
+                                      editingSubject.id,
+                                      r.id,
+                                      sub.id,
+                                      { title: e.target.value },
+                                    )
+                                  }
+                                />
+                              </div>
+                              <div>
+                                <label className={labelClass}>Hours</label>
+                                <HoursDurationField
+                                  value={sub.hours}
+                                  placeholder="—"
+                                  aria-label={`Hours for ${sub.title || "sub-resource"}`}
+                                  onChange={(hours) =>
+                                    updateSubResource(
+                                      editingSubject.id,
+                                      r.id,
+                                      sub.id,
+                                      { hours },
+                                    )
+                                  }
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                className={`${btnDangerClass} self-end`}
+                                onClick={() =>
+                                  removeSubResource(
+                                    editingSubject.id,
+                                    r.id,
+                                    sub.id,
+                                  )
+                                }
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
 
                     <div className="mt-3">
                       <button
@@ -2723,7 +3110,7 @@ export function StudyPlannerPanel() {
                   <p className="mt-1 text-sm text-muted-foreground">
                     {plan.generatedSchedule
                       ? scheduleEditing
-                        ? "Edit durations, or use the split icon to redistribute a resource across days."
+                        ? "Edit title, link, time, priority, and splits — same fields as Subjects resources."
                         : scheduleMoving
                           ? "Drag the grips to reorder or move sessions between days."
                           : `${plan.generatedSchedule.mode === "ai" ? "AI-enhanced" : "Rule-based"} · ${new Date(plan.generatedSchedule.generatedAt).toLocaleString()}`
@@ -3154,8 +3541,8 @@ export function StudyPlannerPanel() {
                           </h3>
                           <p className="mt-1 text-sm text-muted-foreground">
                             Check items off or open resource links. Use Edit for
-                            durations and splits, or Move to drag sessions
-                            between days.
+                            title, link, time, and splits, or Move to drag
+                            sessions between days.
                           </p>
                         </div>
                         <button

@@ -19,7 +19,8 @@ import {
   type ScheduleDay,
   type ScheduleSession,
   type Subject,
-  type Weekday
+  type Weekday,
+  subResourceHoursSum
 } from './types'
 
 export { MAX_PLAN_HORIZON_DAYS, MAX_SCHEDULE_SESSIONS }
@@ -84,6 +85,11 @@ function sortSessionsByResourceOrder(
   })
 }
 
+interface WorkChunk {
+  title: string
+  minutes: number
+}
+
 interface WorkItem {
   subjectId: string
   subjectName: string
@@ -98,6 +104,11 @@ interface WorkItem {
   effectiveDeadline: string
   /** Split across days only when true; otherwise must fit on one day. */
   dividable: boolean
+  /**
+   * When set, dividable placement uses whole chunks (sub-resources) instead of
+   * 15m slices. Mutated as chunks are scheduled.
+   */
+  remainingChunks?: WorkChunk[]
 }
 
 const CHUNK_MINUTES = 15
@@ -147,8 +158,25 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
       plan.dayAvailability
     )
     for (const resource of resources) {
-      const hours = Math.max(0, resource.hours ?? 0)
+      const subs = (resource.subResources ?? []).filter(
+        (sub) => typeof sub.hours === 'number' && sub.hours > 0
+      )
+      const hoursFromSubs = subResourceHoursSum(subs)
+      const hours = Math.max(
+        0,
+        hoursFromSubs ?? resource.hours ?? 0
+      )
       if (hours <= 0) continue
+
+      const dividable = Boolean(resource.dividable)
+      const remainingChunks =
+        dividable && subs.length > 0
+          ? subs.map((sub) => ({
+              title: sub.title.trim() || resource.title,
+              minutes: Math.round(Math.max(0, sub.hours ?? 0) * 60)
+            })).filter((chunk) => chunk.minutes > 0)
+          : undefined
+
       items.push({
         subjectId: subject.id,
         subjectName: subject.name,
@@ -160,7 +188,10 @@ function buildWorkItems(plan: Plan, orderedResources?: Record<string, string[]>)
         examDate: subject.examDate,
         lastStudyDate,
         effectiveDeadline: deadline,
-        dividable: Boolean(resource.dividable)
+        dividable,
+        ...(remainingChunks && remainingChunks.length > 0
+          ? { remainingChunks }
+          : {})
       })
     }
   }
@@ -410,14 +441,14 @@ function allocateDay(
   /** Dividable resources that already got a partial chunk today — wait for tomorrow. */
   const partialToday = new Set<string>()
 
-  function placeSession(item: WorkItem, mins: number) {
+  function placeSession(item: WorkItem, mins: number, title = item.title) {
     item.remainingMinutes -= mins
     sessions.push(
       makeSession({
         subjectId: item.subjectId,
         resourceId: item.resourceId,
         subjectName: item.subjectName,
-        title: item.title,
+        title,
         minutes: mins,
         url: item.url
       })
@@ -429,11 +460,13 @@ function allocateDay(
 
   /**
    * Non-dividable: entire remaining block must fit today, or skip.
-   * Dividable: one 15m-rounded chunk today; leftover continues on later days.
+   * Dividable + sub-resources: place as many whole sub-resources as fit today
+   * (never split a sub-resource).
+   * Dividable without subs: one 15m-rounded chunk today; leftover continues later.
    * Totals always sum to the original resource minutes.
    */
   function placeResource(item: WorkItem, room: number, dayRemaining: number): boolean {
-    const available = Math.min(dayRemaining, room)
+    let available = Math.min(dayRemaining, room)
     if (available <= 0) return false
 
     if (!item.dividable) {
@@ -443,6 +476,24 @@ function allocateDay(
     }
 
     if (partialToday.has(item.resourceId)) return false
+
+    const chunks = item.remainingChunks
+    if (chunks && chunks.length > 0) {
+      let placedAny = false
+      while (chunks.length > 0) {
+        const chunk = chunks[0]
+        if (chunk.minutes > available) break
+        placeSession(item, chunk.minutes, chunk.title)
+        chunks.shift()
+        available -= chunk.minutes
+        placedAny = true
+      }
+      if (chunks.length > 0 && placedAny) {
+        partialToday.add(item.resourceId)
+        noFitToday.add(item.subjectId)
+      }
+      return placedAny
+    }
 
     // Finish today if everything fits (preserves exact total, even if not 15m).
     if (item.remainingMinutes <= available) {

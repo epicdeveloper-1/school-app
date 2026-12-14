@@ -4,6 +4,8 @@ export type ResourceSplitPart = {
   date: string
   sessionId: string
   minutes: number
+  /** Preserved across split edits (important for sub-resource session titles). */
+  title?: string
   done?: boolean
 }
 
@@ -20,6 +22,7 @@ export function collectResourceSplit(
         date: day.date,
         sessionId: session.id,
         minutes: session.minutes,
+        title: session.title,
         done: session.done
       })
     }
@@ -86,7 +89,13 @@ function templateSession(
 export function applyResourceSplit(
   schedule: GeneratedSchedule,
   resourceId: string,
-  parts: readonly { date: string; minutes: number; sessionId?: string; done?: boolean }[]
+  parts: readonly {
+    date: string
+    minutes: number
+    sessionId?: string
+    title?: string
+    done?: boolean
+  }[]
 ): GeneratedSchedule {
   const template = templateSession(schedule.days, resourceId)
   if (!template) return schedule
@@ -108,7 +117,7 @@ export function applyResourceSplit(
       subjectId: template.subjectId,
       resourceId: template.resourceId,
       subjectName: template.subjectName,
-      title: template.title,
+      title: part.title?.trim() || template.title,
       minutes,
       url: template.url,
       isReview: template.isReview,
@@ -136,6 +145,49 @@ export function updateSessionMinutes(
     ...day,
     sessions: day.sessions.map((session) =>
       session.id === sessionId ? { ...session, minutes: nextMinutes } : session
+    )
+  }))
+  return { ...schedule, days }
+}
+
+export type ScheduledResourceTextPatch = {
+  title?: string
+  url?: string | null
+}
+
+/** Patch title/url on every session for a resource. */
+export function updateScheduledResourceText(
+  schedule: GeneratedSchedule,
+  resourceId: string,
+  patch: ScheduledResourceTextPatch
+): GeneratedSchedule {
+  const days = schedule.days.map((day) => ({
+    ...day,
+    sessions: day.sessions.map((session) => {
+      if (session.resourceId !== resourceId) return session
+      const next: ScheduleSession = { ...session }
+      if (patch.title !== undefined) next.title = patch.title
+      if (patch.url !== undefined) {
+        const trimmed = patch.url?.trim() ?? ''
+        if (trimmed) next.url = trimmed
+        else delete next.url
+      }
+      return next
+    })
+  }))
+  return { ...schedule, days }
+}
+
+/** Patch title on a single session (sub-resource chunks keep distinct titles). */
+export function updateSessionTitle(
+  schedule: GeneratedSchedule,
+  sessionId: string,
+  title: string
+): GeneratedSchedule {
+  const days = schedule.days.map((day) => ({
+    ...day,
+    sessions: day.sessions.map((session) =>
+      session.id === sessionId ? { ...session, title } : session
     )
   }))
   return { ...schedule, days }
