@@ -656,11 +656,11 @@ function ScheduleSessionEditCard({
                 />
               </div>
               <div>
-                <label className={labelClass}>Hours</label>
+                <label className={labelClass}>Time</label>
                 <HoursDurationField
                   value={sub.hours}
                   placeholder="—"
-                  aria-label={`Hours for ${sub.title || "sub-resource"}`}
+                  aria-label={`Time for ${sub.title || "sub-resource"}`}
                   onChange={(hours) => onUpdateSubHours(sub.id, hours)}
                 />
               </div>
@@ -3094,11 +3094,11 @@ export function StudyPlannerPanel() {
                                 />
                               </div>
                               <div>
-                                <label className={labelClass}>Hours</label>
+                                <label className={labelClass}>Time</label>
                                 <HoursDurationField
                                   value={sub.hours}
                                   placeholder="—"
-                                  aria-label={`Hours for ${sub.title || "sub-resource"}`}
+                                  aria-label={`Time for ${sub.title || "sub-resource"}`}
                                   onChange={(hours) =>
                                     updateSubResource(
                                       editingSubject.id,
