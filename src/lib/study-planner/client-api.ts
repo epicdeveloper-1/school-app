@@ -47,6 +47,11 @@ export type StudyPlannerApi = {
   listAllPlans: () => Promise<Plan[]>;
   setShowOnBoard: (planId: string, show: boolean) => Promise<Plan | null>;
   toggleSessionDone: (planId: string, sessionId: string) => Promise<boolean>;
+  /** Set absolute done for one or more sessions (parent + nested sub-resources). */
+  setSessionsDone: (
+    planId: string,
+    updates: ReadonlyArray<{ sessionId: string; done: boolean }>,
+  ) => Promise<boolean>;
   /**
    * Nested board sub-boxes for a resource. Survives Generate; not in the
    * resource list.
@@ -204,6 +209,36 @@ function patchSessionDone(
   };
 }
 
+function patchSessionsDone(
+  plan: Plan,
+  updates: ReadonlyArray<{ sessionId: string; done: boolean }>,
+): Plan | null {
+  const schedule = plan.generatedSchedule;
+  if (!schedule || updates.length === 0) return null;
+  const byId = new Map(
+    updates
+      .filter((u) => u.sessionId)
+      .map((u) => [u.sessionId, Boolean(u.done)]),
+  );
+  if (byId.size === 0) return null;
+  let found = false;
+  const days = schedule.days.map((day) => ({
+    ...day,
+    sessions: day.sessions.map((session) => {
+      if (!byId.has(session.id)) return session;
+      found = true;
+      const done = byId.get(session.id)!;
+      if (Boolean(session.done) === done) return session;
+      return { ...session, done };
+    }),
+  }));
+  if (!found) return null;
+  return {
+    ...plan,
+    generatedSchedule: { ...schedule, days },
+  };
+}
+
 export function peekStudyPlans(): Plan[] {
   if (!memoryStore) return [];
   return Object.values(memoryStore.plans).map(normalizePlan);
@@ -337,6 +372,21 @@ export const studyPlannerApi: StudyPlannerApi = {
     store.plans[planId] = next;
     await saveStore(store);
     return patched.nextDone;
+  },
+
+  async setSessionsDone(planId, updates) {
+    const store = await loadStore();
+    const existing = store.plans[planId];
+    if (!existing) return false;
+    const patched = patchSessionsDone(normalizePlan(existing), updates);
+    if (!patched) return false;
+    const next: Plan = {
+      ...patched,
+      updatedAt: new Date().toISOString(),
+    };
+    store.plans[planId] = next;
+    await saveStore(store);
+    return true;
   },
 
   async setResourceSubboxes(planId, resourceId, next) {

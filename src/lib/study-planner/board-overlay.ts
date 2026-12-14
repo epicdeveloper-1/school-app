@@ -1,12 +1,21 @@
 import { normalizeTaskTags, type BoxTag } from "@/lib/box-tags";
 import { DAYS, type DayKey } from "@/lib/week-plan";
 
-import type { Plan, ScheduleSession } from "./types";
+import type { Plan, Resource, ScheduleSession } from "./types";
 
 const DAY_KEYS: DayKey[] = DAYS.map((d) => d.key);
 
+/** One scheduled session nested under a parent study board row. */
+export type StudyBoardSessionChild = {
+  sessionId: string;
+  text: string;
+  done: boolean;
+  estimateMinutes: number;
+  url?: string;
+};
+
 export type StudyBoardBox = {
-  /** Board row id (= session id). */
+  /** Board row id (= session id, or study-group id when nested). */
   id: string;
   text: string;
   tags: BoxTag[];
@@ -20,6 +29,11 @@ export type StudyBoardBox = {
   estimateMinutes: number;
   url?: string;
   isReview?: boolean;
+  /**
+   * Same-day sessions for a resource with sub-resources. Rendered as
+   * board sub-boxes; checkboxes toggle the linked sessions.
+   */
+  sessionChildren?: StudyBoardSessionChild[];
 };
 
 function dayKeyForIso(date: string): DayKey {
@@ -42,6 +56,17 @@ function weekDateSet(weekOf: string): Set<string> {
   return dates;
 }
 
+function findResource(
+  plan: Plan,
+  resourceId: string,
+): Resource | undefined {
+  for (const subject of plan.subjects) {
+    const resource = subject.resources.find((r) => r.id === resourceId);
+    if (resource) return resource;
+  }
+  return undefined;
+}
+
 function sessionText(session: ScheduleSession, hasCourseTag: boolean): string {
   const review = session.isReview ? " (review)" : "";
   let title = session.title.trim();
@@ -58,15 +83,135 @@ function sessionText(session: ScheduleSession, hasCourseTag: boolean): string {
   return `${session.subjectName}: ${title}${review}`;
 }
 
+function parentResourceText(
+  session: ScheduleSession,
+  resource: Resource | undefined,
+  hasCourseTag: boolean,
+): string {
+  const title = (resource?.title ?? session.title).trim();
+  if (hasCourseTag) return title || session.title.trim();
+  return `${session.subjectName}: ${title || session.title.trim()}`;
+}
+
 function tagsForSession(plan: Plan, session: ScheduleSession): BoxTag[] {
   const subject = plan.subjects.find((s) => s.id === session.subjectId);
   const tagId = subject?.tagId;
   return normalizeTaskTags(tagId ? [tagId] : []);
 }
 
+function shouldNestSessions(
+  sessions: ScheduleSession[],
+  resource: Resource | undefined,
+): boolean {
+  if (sessions.length === 0) return false;
+  const subs = resource?.subResources ?? [];
+  if (subs.length === 0) return false;
+  const parentTitle = (resource?.title ?? "").trim().toLowerCase();
+  // Nest when Generate placed sub-resource chunks (titles differ from parent)
+  // or multiple pieces share the day.
+  if (sessions.length > 1) return true;
+  const only = sessions[0]!;
+  return only.title.trim().toLowerCase() !== parentTitle;
+}
+
+function boxFromSession(
+  plan: Plan,
+  session: ScheduleSession,
+  date: string,
+): StudyBoardBox {
+  const tags = tagsForSession(plan, session);
+  const hasCourseTag = tags.some((id) => id !== "optional");
+  return {
+    id: session.id,
+    text: sessionText(session, hasCourseTag),
+    tags,
+    done: Boolean(session.done),
+    planId: plan.id,
+    planName: plan.name,
+    sessionId: session.id,
+    resourceId: session.resourceId,
+    date,
+    estimateMinutes: session.minutes,
+    ...(session.url ? { url: session.url } : {}),
+    ...(session.isReview ? { isReview: true } : {}),
+  };
+}
+
+function boxFromSessionGroup(
+  plan: Plan,
+  sessions: ScheduleSession[],
+  date: string,
+  resource: Resource | undefined,
+): StudyBoardBox {
+  const first = sessions[0]!;
+  const tags = tagsForSession(plan, first);
+  const hasCourseTag = tags.some((id) => id !== "optional");
+  const children: StudyBoardSessionChild[] = sessions.map((session) => ({
+    sessionId: session.id,
+    text: sessionText(session, hasCourseTag),
+    done: Boolean(session.done),
+    estimateMinutes: session.minutes,
+    ...(session.url ? { url: session.url } : {}),
+  }));
+  const estimateMinutes = children.reduce(
+    (sum, child) => sum + child.estimateMinutes,
+    0,
+  );
+  const done = children.length > 0 && children.every((child) => child.done);
+  const url = resource?.url || first.url;
+  return {
+    id: `study-group:${plan.id}:${first.resourceId}:${date}`,
+    text: parentResourceText(first, resource, hasCourseTag),
+    tags,
+    done,
+    planId: plan.id,
+    planName: plan.name,
+    sessionId: first.id,
+    resourceId: first.resourceId,
+    date,
+    estimateMinutes,
+    ...(url ? { url } : {}),
+    sessionChildren: children,
+  };
+}
+
+/** Group same-day sessions so sub-resources can render as nested sub-boxes. */
+export function groupDaySessionsForSubResources(
+  plan: Plan,
+  sessions: readonly ScheduleSession[],
+  date: string,
+): StudyBoardBox[] {
+  const byResource = new Map<string, ScheduleSession[]>();
+  const order: string[] = [];
+  for (const session of sessions) {
+    if (!session.id) continue;
+    const list = byResource.get(session.resourceId);
+    if (list) {
+      list.push(session);
+    } else {
+      byResource.set(session.resourceId, [session]);
+      order.push(session.resourceId);
+    }
+  }
+  const out: StudyBoardBox[] = [];
+  for (const resourceId of order) {
+    const group = byResource.get(resourceId) ?? [];
+    const resource = findResource(plan, resourceId);
+    if (shouldNestSessions(group, resource)) {
+      out.push(boxFromSessionGroup(plan, group, date, resource));
+    } else {
+      for (const session of group) {
+        out.push(boxFromSession(plan, session, date));
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Study-planner sessions for plans with `showOnBoard`, grouped by board day.
- * Source of truth stays on the Plan — board checkboxes toggle the same session.
+ * Same-day sessions for a resource with sub-resources collapse into one parent
+ * row with nested session children (board sub-boxes).
  */
 export function overlayStudySessionsForWeek(
   plans: readonly Plan[],
@@ -83,25 +228,9 @@ export function overlayStudySessionsForWeek(
     for (const day of plan.generatedSchedule.days) {
       if (!dates.has(day.date)) continue;
       const dayKey = dayKeyForIso(day.date);
-      for (const session of day.sessions) {
-        if (!session.id) continue;
-        const tags = tagsForSession(plan, session);
-        const hasCourseTag = tags.some((id) => id !== "optional");
-        result[dayKey].push({
-          id: session.id,
-          text: sessionText(session, hasCourseTag),
-          tags,
-          done: Boolean(session.done),
-          planId: plan.id,
-          planName: plan.name,
-          sessionId: session.id,
-          resourceId: session.resourceId,
-          date: day.date,
-          estimateMinutes: session.minutes,
-          ...(session.url ? { url: session.url } : {}),
-          ...(session.isReview ? { isReview: true } : {}),
-        });
-      }
+      result[dayKey].push(
+        ...groupDaySessionsForSubResources(plan, day.sessions, day.date),
+      );
     }
   }
 

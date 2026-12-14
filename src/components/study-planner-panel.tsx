@@ -27,11 +27,15 @@ import {
 import { useTags } from "@/components/tags-provider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { boxTagMeta } from "@/lib/box-tags";
-import { SubBoxList } from "@/components/sub-box-list";
+import { SubBoxList, SubBoxToggle } from "@/components/sub-box-list";
 import {
   studyPlannerApi,
   subscribeStudyPlanner,
 } from "@/lib/study-planner/client-api";
+import {
+  groupDaySessionsForSubResources,
+  type StudyBoardBox,
+} from "@/lib/study-planner/board-overlay";
 import { syncEffortCurves } from "@/lib/study-planner/effort";
 import {
   applyResourcePriority,
@@ -789,6 +793,10 @@ export function StudyPlannerPanel() {
   >({});
   const [scheduleMoving, setScheduleMoving] = useState(false);
   const [scheduleEditing, setScheduleEditing] = useState(false);
+  /** Expand overrides for nested sub-resource groups in the schedule list. */
+  const [openScheduleSubs, setOpenScheduleSubs] = useState<
+    Record<string, boolean>
+  >({});
   /** One expanded session editor at a time while scheduleEditing. */
   const [editingSessionId, setEditingSessionId] = useState<string | null>(
     null,
@@ -1627,6 +1635,30 @@ export function StudyPlannerPanel() {
     });
   }
 
+  function setSessionsDone(
+    updates: ReadonlyArray<{ sessionId: string; done: boolean }>,
+  ) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    if (!current || !schedule || updates.length === 0) return;
+    const byId = new Map(
+      updates.map((update) => [update.sessionId, Boolean(update.done)]),
+    );
+    const days = schedule.days.map((day) => ({
+      ...day,
+      sessions: day.sessions.map((session) => {
+        if (!byId.has(session.id)) return session;
+        const done = byId.get(session.id)!;
+        if (Boolean(session.done) === done) return session;
+        return { ...session, done };
+      }),
+    }));
+    persist({
+      ...current,
+      generatedSchedule: { ...schedule, days },
+    });
+  }
+
   function clearScheduleDrag() {
     setScheduleDragId(null);
     setScheduleDragHeight(0);
@@ -2386,6 +2418,157 @@ export function StudyPlannerPanel() {
         {sessionBody(session)}
       </ReorderRow>
     );
+  }
+
+  function nestedResourceRow(box: StudyBoardBox) {
+    const children = box.sessionChildren ?? [];
+    const derivedSubs: SubBox[] = children.map((child) => ({
+      id: child.sessionId,
+      text: child.text,
+      done: child.done,
+      ...(child.estimateMinutes > 0
+        ? { estimateMinutes: child.estimateMinutes }
+        : {}),
+    }));
+    const manual = (plan?.resourceSubboxes?.[box.resourceId] ??
+      []) as SubBox[];
+    const derivedIds = new Set(derivedSubs.map((sub) => sub.id));
+    const subs = [
+      ...derivedSubs,
+      ...manual.filter((sub) => !derivedIds.has(sub.id)),
+    ];
+    const firstSession = plan?.generatedSchedule?.days
+      .flatMap((day) => day.sessions)
+      .find((session) => session.id === box.sessionId);
+    const subjectName = firstSession?.subjectName ?? "";
+    const color = firstSession
+      ? subjectColorById.get(firstSession.subjectId)
+      : undefined;
+    const parentTitle = box.tags.some((id) => id !== "optional")
+      ? box.text
+      : box.text.includes(":")
+        ? box.text.slice(box.text.indexOf(":") + 1).trim() || box.text
+        : box.text;
+    const rowId = box.id;
+    const subOpen = openScheduleSubs[rowId] !== false;
+    return (
+      <li
+        key={rowId}
+        className="list-none border-t border-border/50 first:border-t-0"
+      >
+        <div className="py-2 text-sm">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <SubBoxToggle
+                count={subs.length}
+                open={subOpen}
+                onToggle={() =>
+                  setOpenScheduleSubs((cur) => ({
+                    ...cur,
+                    [rowId]: !subOpen,
+                  }))
+                }
+              />
+              <Checkbox
+                checked={box.done}
+                onCheckedChange={() => {
+                  const nextDone = !box.done;
+                  setSessionsDone(
+                    children.map((child) => ({
+                      sessionId: child.sessionId,
+                      done: nextDone,
+                    })),
+                  );
+                }}
+                className="mt-0.5"
+                aria-label={`Mark ${subjectName}: ${parentTitle} complete`}
+              />
+              <div
+                className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${
+                  box.done ? "text-muted-foreground line-through" : "text-ink"
+                }`}
+              >
+                {subjectName ? (
+                  <>
+                    <strong
+                      style={!box.done && color ? { color } : undefined}
+                    >
+                      {subjectName}
+                    </strong>
+                    <span aria-hidden>·</span>
+                  </>
+                ) : null}
+                <span>{parentTitle}</span>
+                {box.url ? (
+                  <a
+                    href={box.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open link"
+                    title="Open link"
+                    className="inline-flex shrink-0 text-seafoam no-underline hover:opacity-80"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                ) : null}
+              </div>
+            </div>
+            <span className="shrink-0 text-muted-foreground">
+              {formatDuration(box.estimateMinutes)}
+            </span>
+          </div>
+          {subs.length > 0 && subOpen ? (
+            <div className="mt-1.5 ml-7 border-l border-seafoam/40 pl-2.5">
+              <SubBoxList
+                listKey={`study-group:${plan?.id ?? ""}:${box.resourceId}:${box.date}`}
+                items={subs}
+                onChange={(next) => {
+                  const updates = next
+                    .filter((sub) => derivedIds.has(sub.id))
+                    .map((sub) => ({
+                      sessionId: sub.id,
+                      done: sub.done,
+                    }))
+                    .filter((update) => {
+                      const prev = children.find(
+                        (child) => child.sessionId === update.sessionId,
+                      );
+                      return Boolean(prev) && prev!.done !== update.done;
+                    });
+                  if (updates.length > 0) setSessionsDone(updates);
+                  const manualNext = next.filter(
+                    (sub) => !derivedIds.has(sub.id),
+                  );
+                  setSessionResourceSubboxes(box.resourceId, manualNext);
+                }}
+              />
+            </div>
+          ) : null}
+        </div>
+      </li>
+    );
+  }
+
+  function daySessionRows(date: string, sessions: ScheduleSession[]) {
+    if (scheduleMoving || scheduleEditing || !plan) {
+      return sessions.map((session, idx) =>
+        sessionRow(session, session.id || `${session.resourceId}-${idx}`),
+      );
+    }
+    const groups = groupDaySessionsForSubResources(plan, sessions, date);
+    return groups.map((box) => {
+      if (!box.sessionChildren?.length) {
+        const session =
+          sessions.find((item) => item.id === box.sessionId) ??
+          sessions.find((item) => item.resourceId === box.resourceId);
+        if (!session) return null;
+        return sessionRow(
+          session,
+          session.id || `${session.resourceId}-solo`,
+        );
+      }
+      return nestedResourceRow(box);
+    });
   }
 
   function emptyDayDropRow(date: string) {
@@ -3736,12 +3919,7 @@ export function StudyPlannerPanel() {
                             </ul>
                           ) : (
                             <ul className="m-0 mt-2 list-none p-0">
-                              {day.sessions.map((session, idx) =>
-                                sessionRow(
-                                  session,
-                                  session.id || `${session.resourceId}-${idx}`,
-                                ),
-                              )}
+                              {daySessionRows(day.date, day.sessions)}
                             </ul>
                           )
                         ) : null}

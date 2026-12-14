@@ -1823,12 +1823,54 @@ export function WeeklyStrategyBoard() {
     void studyPlannerApi.setResourceSubboxes(planId, resourceId, next);
   };
 
+  const patchStudySessionsDone = (
+    planId: string,
+    updates: ReadonlyArray<{ sessionId: string; done: boolean }>,
+  ) => {
+    if (updates.length === 0) return;
+    const byId = new Map(updates.map((u) => [u.sessionId, Boolean(u.done)]));
+    setStudyPlans((plans) =>
+      plans.map((p) => {
+        if (p.id !== planId || !p.generatedSchedule) return p;
+        return {
+          ...p,
+          generatedSchedule: {
+            ...p.generatedSchedule,
+            days: p.generatedSchedule.days.map((day) => ({
+              ...day,
+              sessions: day.sessions.map((session) => {
+                if (!byId.has(session.id)) return session;
+                const done = byId.get(session.id)!;
+                if (Boolean(session.done) === done) return session;
+                return { ...session, done };
+              }),
+            })),
+          },
+        };
+      }),
+    );
+    void studyPlannerApi.setSessionsDone(planId, updates);
+  };
+
   const subboxesFor = (row: DayBoardRow, explicitWeek?: string): SubBox[] => {
     if (row.kind === "study") {
+      const derived = (row.item.sessionChildren ?? []).map((child) => ({
+        id: child.sessionId,
+        text: child.text,
+        done: child.done,
+        ...(child.estimateMinutes > 0
+          ? { estimateMinutes: child.estimateMinutes }
+          : {}),
+      }));
       const fromResource = studyResourceSubs(
         row.item.planId,
         row.item.resourceId,
       );
+      if (derived.length > 0) {
+        const derivedIds = new Set(derived.map((sub) => sub.id));
+        const manual = fromResource.filter((sub) => !derivedIds.has(sub.id));
+        return [...derived, ...manual];
+      }
       if (fromResource.length > 0) return fromResource;
       // Legacy: older session-keyed entries on the week plan.
       const week = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
@@ -1847,18 +1889,35 @@ export function WeeklyStrategyBoard() {
     explicitWeek?: string,
   ) {
     if (row.kind === "study") {
-      const sessionId = boardRowId(row);
+      const rowId = boardRowId(row);
       // Drop any legacy session-keyed copy so Generate can't resurrect stale data.
       const writeWeek = row.carry?.sourceWeekOf ?? explicitWeek ?? weekOf;
       patchWeekPlan(writeWeek, (prev) => {
-        if (!prev.subboxes?.[sessionId]) return prev;
+        if (!prev.subboxes?.[rowId]) return prev;
         const map = { ...prev.subboxes };
-        delete map[sessionId];
+        delete map[rowId];
         return {
           ...prev,
           subboxes: Object.keys(map).length > 0 ? map : undefined,
         };
       });
+      const derived = row.item.sessionChildren ?? [];
+      if (derived.length > 0) {
+        const derivedIds = new Set(derived.map((child) => child.sessionId));
+        const updates = next
+          .filter((sub) => derivedIds.has(sub.id))
+          .map((sub) => ({ sessionId: sub.id, done: sub.done }))
+          .filter((update) => {
+            const prev = derived.find(
+              (child) => child.sessionId === update.sessionId,
+            );
+            return Boolean(prev) && prev!.done !== update.done;
+          });
+        patchStudySessionsDone(row.item.planId, updates);
+        const manual = next.filter((sub) => !derivedIds.has(sub.id));
+        patchStudyResourceSubs(row.item.planId, row.item.resourceId, manual);
+        return;
+      }
       patchStudyResourceSubs(row.item.planId, row.item.resourceId, next);
       return;
     }
@@ -2368,12 +2427,25 @@ export function WeeklyStrategyBoard() {
       case "reminder":
         void toggleReminder(row.item.reminderId);
         break;
-      case "study":
+      case "study": {
+        const children = row.item.sessionChildren;
+        if (children && children.length > 0) {
+          const nextDone = !row.item.done;
+          patchStudySessionsDone(
+            row.item.planId,
+            children.map((child) => ({
+              sessionId: child.sessionId,
+              done: nextDone,
+            })),
+          );
+          break;
+        }
         void studyPlannerApi.toggleSessionDone(
           row.item.planId,
           row.item.sessionId,
         );
         break;
+      }
       case "task":
         toggleTask(day, row.item.id, missedWeekOf);
         break;
@@ -2731,12 +2803,24 @@ export function WeeklyStrategyBoard() {
       case "reminder":
         void toggleReminder(row.item.reminderId);
         break;
-      case "study":
+      case "study": {
+        const children = row.item.sessionChildren;
+        if (children && children.length > 0) {
+          patchStudySessionsDone(
+            row.item.planId,
+            children.map((child) => ({
+              sessionId: child.sessionId,
+              done,
+            })),
+          );
+          break;
+        }
         void studyPlannerApi.toggleSessionDone(
           row.item.planId,
           row.item.sessionId,
         );
         break;
+      }
       case "task":
         toggleTask(row.carry?.sourceDay ?? day, row.item.id, writeWeek);
         break;
