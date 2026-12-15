@@ -148,6 +148,10 @@ export function matchSessionToSubResource(
 /**
  * Infer which split day each sub-resource is on from existing sessions.
  * Exclusive: first matching session wins when a sub appears on multiple days.
+ *
+ * Parent-only sessions (resource title, no sub match) count as holding every
+ * still-unassigned sub on that day — so day-split checkboxes start correct and
+ * moving Quiz 1 to Sunday leaves Quiz 2–5 on Monday instead of dropping them.
  */
 export function collectSubResourceDayAssignments(
   days: ScheduleDay[],
@@ -155,17 +159,23 @@ export function collectSubResourceDayAssignments(
   subs: readonly SubResource[]
 ): SubResourceDayAssignment[] {
   const assigned = new Map<string, string>()
+  const parentDates: string[] = []
   for (const day of days) {
     for (const session of day.sessions) {
       if (session.resourceId !== resourceId) continue
       const sub = matchSessionToSubResource(session, subs)
-      if (!sub || assigned.has(sub.id)) continue
-      assigned.set(sub.id, day.date)
+      if (sub) {
+        if (!assigned.has(sub.id)) assigned.set(sub.id, day.date)
+        continue
+      }
+      // Undifferentiated parent block for this resource.
+      if (!parentDates.includes(day.date)) parentDates.push(day.date)
     }
   }
+  const fallbackDate = parentDates[0] ?? null
   return subs.map((sub) => ({
     subId: sub.id,
-    date: assigned.get(sub.id) ?? null
+    date: assigned.get(sub.id) ?? fallbackDate
   }))
 }
 

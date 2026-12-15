@@ -58,7 +58,6 @@ import {
   scaleSplitParts,
   updateScheduledResourceText,
   updateSessionMinutes,
-  updateSessionTitle,
   type ResourceSplitDay,
   type ResourceSplitPart,
   type SubResourceDayAssignment,
@@ -451,7 +450,12 @@ function ScheduleSessionEditCard({
   onRemoveSubResource: (subId: string) => void;
 }) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const [title, setTitle] = useState(session.title);
+  const hasSubResources = Boolean(resource?.subResources?.length);
+  // Title field is the parent resource name — never a single Quiz 1 chunk.
+  const parentTitle = hasSubResources
+    ? (resource?.title ?? session.title)
+    : session.title;
+  const [title, setTitle] = useState(parentTitle);
   const [url, setUrl] = useState(session.url ?? "");
   const [priority, setPriority] = useState(
     resource?.priority != null ? String(resource.priority) : "",
@@ -469,6 +473,10 @@ function ScheduleSessionEditCard({
     titleInputRef.current?.focus();
     titleInputRef.current?.select();
   }, []);
+
+  useEffect(() => {
+    setTitle(parentTitle);
+  }, [parentTitle]);
 
   useEffect(() => {
     const subs = resource?.subResources ?? [];
@@ -1983,13 +1991,18 @@ export function StudyPlannerPanel() {
       assignments.map((a) => a.date).filter((d): d is string => Boolean(d)),
     );
     setSplitExtraDates((prev) => prev.filter((d) => !used.has(d)));
-    // Keep anchor on a remaining session for this resource.
+    // Keep editor / split anchor on a remaining session for this resource.
     const nextParts = collectResourceSplit(nextSchedule.days, resourceId);
-    if (
-      splitEditorAnchorSessionId &&
-      !nextParts.some((p) => p.sessionId === splitEditorAnchorSessionId)
-    ) {
-      setSplitEditorAnchorSessionId(nextParts[0]?.sessionId ?? null);
+    const stillAnchored = nextParts.some(
+      (p) => p.sessionId === splitEditorAnchorSessionId,
+    );
+    const stillEditing = nextParts.some(
+      (p) => p.sessionId === editingSessionId,
+    );
+    if (!stillAnchored || !stillEditing) {
+      const nextId = nextParts[0]?.sessionId ?? null;
+      if (!stillAnchored) setSplitEditorAnchorSessionId(nextId);
+      if (!stillEditing && editingSessionId) setEditingSessionId(nextId);
     }
   }
 
@@ -2334,24 +2347,18 @@ export function StudyPlannerPanel() {
       hasSubs && resource
         ? matchSessionToSubResource(session, resource.subResources ?? [])
         : undefined;
+    // Title field is the parent resource name when sub-resources exist — never
+    // rename the resource to "Quiz 1" just because this row is a chunk session.
+    const currentParentTitle = hasSubs
+      ? (resource?.title ?? session.title)
+      : session.title;
 
-    if (draft.title !== session.title) {
-      if (matchedSub) {
-        // Editing a sub-resource chunk: keep the session title in sync; the
-        // sub-resource title update below also runs when subTitles changed.
-        if (schedule) {
-          schedule = updateSessionTitle(schedule, session.id, draft.title);
-          next = { ...next, generatedSchedule: schedule };
-          touched = true;
-        }
-      } else {
-        // Parent / plain session: rename the resource (and non-chunk sessions).
-        patchResource(
-          session.resourceId,
-          { title: draft.title },
-          { preserveSubChunkTitles: hasSubs },
-        );
-      }
+    if (draft.title !== currentParentTitle) {
+      patchResource(
+        session.resourceId,
+        { title: draft.title },
+        { preserveSubChunkTitles: hasSubs },
+      );
     } else if (
       !matchedSub &&
       resource &&
@@ -2413,17 +2420,6 @@ export function StudyPlannerPanel() {
         const nextTitle = draft.subTitles[sub.id];
         if (nextTitle === undefined || nextTitle === sub.title) continue;
         titleById.set(sub.id, { prev: sub.title, next: nextTitle });
-      }
-      // Main Title field on a sub-chunk row renames that sub-resource too.
-      if (
-        matchedSub &&
-        draft.title !== matchedSub.title &&
-        !titleById.has(matchedSub.id)
-      ) {
-        titleById.set(matchedSub.id, {
-          prev: matchedSub.title,
-          next: draft.title,
-        });
       }
       if (titleById.size > 0) {
         next = {
