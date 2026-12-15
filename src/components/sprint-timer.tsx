@@ -449,18 +449,24 @@ export function SprintTimerPanel({
 
   // Pace vs the cumulative estimate through the *current* split (or the
   // whole sprint when done). Finished-split lag alone does not go red while
-  // elapsed is still under the budget for the box you are on.
+  // elapsed is still under the budget for the box you are on. Green only when
+  // ahead of finished-split estimates (or the whole sprint when done).
   const paceTargetMs = done
     ? (cumulatives[splits.length - 1] ?? null)
     : (cumulatives[index] ?? null);
+  const previousBudgetMs = done
+    ? paceTargetMs
+    : index > 0
+      ? (cumulatives[index - 1] ?? null)
+      : null;
   const overallDelta = paceDeltaMs(elapsed, paceTargetMs);
-  const tone = sprintTimerTone(overallDelta);
+  const tone = sprintTimerTone(elapsed, paceTargetMs, previousBudgetMs);
   const timerClass =
     tone === "ahead"
       ? "text-emerald-400"
       : tone === "behind"
         ? "text-red-400"
-        : "text-white";
+        : "text-white/50";
 
   if (typeof document === "undefined") return null;
 
@@ -760,9 +766,9 @@ export function SprintTimerPanel({
             {overallDelta != null ? (
               <p
                 className={`mt-3 text-sm tabular-nums sm:text-base ${
-                  overallDelta < 0
+                  tone === "ahead"
                     ? "text-emerald-400"
-                    : overallDelta > 0
+                    : tone === "behind"
                       ? "text-red-400"
                       : "text-white/50"
                 }`}
@@ -787,9 +793,9 @@ export function SprintTimerPanel({
             {overallDelta != null ? (
               <p
                 className={`mt-1 text-xs tabular-nums ${
-                  overallDelta < 0
+                  tone === "ahead"
                     ? "text-emerald-400"
-                    : overallDelta > 0
+                    : tone === "behind"
                       ? "text-red-400"
                       : "text-white/50"
                 }`}

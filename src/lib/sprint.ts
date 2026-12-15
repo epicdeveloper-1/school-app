@@ -228,9 +228,23 @@ export function paceDeltaMs(
   return elapsedMs - cumulativeMs;
 }
 
+/**
+ * Clock colour vs estimates.
+ * - behind: over the current-box (or total) budget
+ * - ahead: still under the finished-splits budget (or finished the sprint early)
+ * - neutral: on track — within the current box, not ahead of completed work
+ */
 export function sprintTimerTone(
-  deltaMs: number | null,
+  elapsedMs: number,
+  currentBudgetMs: number | null,
+  previousBudgetMs: number | null = null,
 ): "ahead" | "behind" | "neutral" {
-  if (deltaMs == null || Math.abs(deltaMs) < 500) return "neutral";
-  return deltaMs < 0 ? "ahead" : "behind";
+  if (currentBudgetMs == null) return "neutral";
+  if (elapsedMs > currentBudgetMs + 500) return "behind";
+  // Ahead only vs finished-split (or sprint-total) budget — not merely
+  // under the active box, which is on-track / neutral.
+  if (previousBudgetMs != null && elapsedMs < previousBudgetMs - 500) {
+    return "ahead";
+  }
+  return "neutral";
 }
