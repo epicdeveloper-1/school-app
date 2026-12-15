@@ -2506,19 +2506,42 @@ export function StudyPlannerPanel() {
     const resourceSubs = resource?.subResources ?? [];
     const sessionIsSubChunk =
       hasSubs && Boolean(matchSessionToSubResource(session, resourceSubs));
-    // Session rows that are themselves sub-chunks don't nest the full checklist.
     const dayHasSubSessions = daySessions.some((item) =>
       Boolean(matchSessionToSubResource(item, resourceSubs)),
     );
     const fromDay = hasSubs
       ? subBoxesForDay(resource, daySessions, storedSubs)
       : [];
-    // Day-split: only show subs scheduled that day. Parent-only day: full checklist.
+    // Chunk sessions keyed by session id so checklist toggles mark the
+    // scheduled session done (same as nestedResourceRow).
+    const chunkDaySubs: SubBox[] = dayHasSubSessions
+      ? daySessions.flatMap((item) => {
+          const sub = matchSessionToSubResource(item, resourceSubs);
+          if (!sub) return [];
+          return [
+            {
+              id: item.id,
+              text: sub.title.trim() || item.title,
+              done: Boolean(item.done),
+              ...(item.minutes > 0
+                ? { estimateMinutes: item.minutes }
+                : {}),
+            },
+          ];
+        })
+      : [];
+    const isExpanded =
+      scheduleEditing && editingSessionId === session.id;
+    // Day-split: only show subs scheduled that day. Parent-only day: full
+    // checklist. While editing a chunk row, still show that day's nested
+    // quizzes under the parent editor (don't flatten to a bare Quiz 1 title).
     const fromSubResources = hasSubs
-      ? sessionIsSubChunk
+      ? sessionIsSubChunk && !isExpanded
         ? []
         : dayHasSubSessions
-          ? fromDay
+          ? isExpanded
+            ? chunkDaySubs
+            : fromDay
           : subBoxesFromSubResources(resource, storedSubs)
       : subBoxesFromSubResources(resource, storedSubs);
     const subs =
@@ -2527,8 +2550,7 @@ export function StudyPlannerPanel() {
         : hasSubs
           ? []
           : storedSubs;
-    const isExpanded =
-      scheduleEditing && editingSessionId === session.id;
+    const chunkSubIds = new Set(chunkDaySubs.map((sub) => sub.id));
     const splitParts = isExpanded
       ? collectResourceSplit(scheduleDays, session.resourceId)
       : [];
@@ -2580,14 +2602,30 @@ export function StudyPlannerPanel() {
         : session.minutes;
 
     if (isExpanded) {
+      const groupSessions = dayHasSubSessions ? daySessions : [session];
+      const groupDone =
+        groupSessions.length > 0 &&
+        groupSessions.every((item) => Boolean(item.done));
       return (
         <div className="py-2 text-sm">
           <div className="flex items-start gap-2">
             <Checkbox
-              checked={done}
-              onCheckedChange={() => toggleSessionDone(session.id)}
+              checked={groupDone}
+              onCheckedChange={() => {
+                const nextDone = !groupDone;
+                if (groupSessions.length > 1) {
+                  setSessionsDone(
+                    groupSessions.map((item) => ({
+                      sessionId: item.id,
+                      done: nextDone,
+                    })),
+                  );
+                } else {
+                  toggleSessionDone(session.id);
+                }
+              }}
               className="mt-2.5"
-              aria-label={`Mark ${session.subjectName}: ${session.title} complete`}
+              aria-label={`Mark ${session.subjectName}: ${resource?.title ?? session.title} complete`}
             />
             <ScheduleSessionEditCard
               session={session}
@@ -2673,9 +2711,32 @@ export function StudyPlannerPanel() {
               <SubBoxList
                 listKey={`study:${plan?.id ?? ""}:${session.resourceId}:${session.id}`}
                 items={subs}
-                onChange={(next) =>
-                  setSessionResourceSubboxes(session.resourceId, next)
-                }
+                onChange={(next) => {
+                  if (chunkSubIds.size > 0) {
+                    const updates = next
+                      .filter((sub) => chunkSubIds.has(sub.id))
+                      .map((sub) => ({
+                        sessionId: sub.id,
+                        done: sub.done,
+                      }))
+                      .filter((update) => {
+                        const prev = daySessions.find(
+                          (item) => item.id === update.sessionId,
+                        );
+                        return Boolean(prev) && prev!.done !== update.done;
+                      });
+                    if (updates.length > 0) setSessionsDone(updates);
+                    const manualNext = next.filter(
+                      (sub) => !chunkSubIds.has(sub.id),
+                    );
+                    setSessionResourceSubboxes(
+                      session.resourceId,
+                      manualNext,
+                    );
+                    return;
+                  }
+                  setSessionResourceSubboxes(session.resourceId, next);
+                }}
               />
             </div>
           ) : null}
@@ -2839,6 +2900,11 @@ export function StudyPlannerPanel() {
         : box.text;
     const rowId = box.id;
     const subOpen = openScheduleSubs[rowId] !== false;
+    const canOpenEditor = scheduleEditing && Boolean(firstSession);
+    const openGroupEditor = () => {
+      if (!firstSession) return;
+      setEditingSessionId(firstSession.id);
+    };
     return (
       <li
         key={rowId}
@@ -2872,8 +2938,33 @@ export function StudyPlannerPanel() {
                 aria-label={`Mark ${subjectName}: ${parentTitle} complete`}
               />
               <div
-                className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ${
+                role={canOpenEditor ? "button" : undefined}
+                tabIndex={canOpenEditor ? 0 : undefined}
+                onClick={
+                  canOpenEditor
+                    ? (event) => {
+                        const target = event.target as HTMLElement;
+                        if (target.closest("a")) return;
+                        openGroupEditor();
+                      }
+                    : undefined
+                }
+                onKeyDown={
+                  canOpenEditor
+                    ? (event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          openGroupEditor();
+                        }
+                      }
+                    : undefined
+                }
+                className={`flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-sm ${
                   box.done ? "text-muted-foreground line-through" : "text-ink"
+                } ${
+                  canOpenEditor
+                    ? "cursor-text outline-none hover:bg-secondary/40 focus-visible:bg-secondary/40"
+                    : ""
                 }`}
               >
                 {subjectName ? (
@@ -2895,6 +2986,7 @@ export function StudyPlannerPanel() {
                     aria-label="Open link"
                     title="Open link"
                     className="inline-flex shrink-0 text-seafoam no-underline hover:opacity-80"
+                    onClick={(event) => event.stopPropagation()}
                   >
                     <ExternalLink className="size-3.5" />
                   </a>
@@ -2938,7 +3030,9 @@ export function StudyPlannerPanel() {
   }
 
   function daySessionRows(date: string, sessions: ScheduleSession[]) {
-    if (scheduleMoving || scheduleEditing || !plan) {
+    // Move mode stays flat so individual chunks can be reordered. Edit mode
+    // keeps sub-resource nesting under the parent title (Missed Quizzes, etc.).
+    if (scheduleMoving || !plan) {
       return sessions.map((session, idx) =>
         sessionRow(session, session.id || `${session.resourceId}-${idx}`),
       );
@@ -2954,6 +3048,21 @@ export function StudyPlannerPanel() {
           session,
           session.id || `${session.resourceId}-solo`,
         );
+      }
+      if (
+        scheduleEditing &&
+        editingSessionId &&
+        (box.sessionId === editingSessionId ||
+          box.sessionChildren.some(
+            (child) => child.sessionId === editingSessionId,
+          ))
+      ) {
+        const session =
+          sessions.find((item) => item.id === editingSessionId) ??
+          sessions.find((item) => item.id === box.sessionId);
+        if (session) {
+          return sessionRow(session, box.id);
+        }
       }
       return nestedResourceRow(box);
     });
