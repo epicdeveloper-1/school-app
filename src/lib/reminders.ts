@@ -198,19 +198,70 @@ export async function pinReminderToToday(reminderId: string): Promise<boolean> {
   await initPlansStore();
   const { weekOf, day } = todayBoardTarget();
   const plan = ensurePlan(weekOf);
-  const list = plan.pinnedReminders?.[day] ?? [];
-  if (list.includes(reminderId)) return false;
-  const next: WeekPlan = {
+  const alreadyOnToday = (plan.pinnedReminders?.[day] ?? []).includes(
+    reminderId,
+  );
+
+  // Move onto today: drop any pin on other days (this week and others).
+  const nextPinned: NonNullable<WeekPlan["pinnedReminders"]> = {};
+  for (const d of DAYS) {
+    const without = (plan.pinnedReminders?.[d.key] ?? []).filter(
+      (id) => id !== reminderId,
+    );
+    if (d.key === day) {
+      nextPinned[d.key] = [...without, reminderId];
+    } else if (without.length > 0) {
+      nextPinned[d.key] = without;
+    }
+  }
+  await savePlan({
     ...plan,
-    pinnedReminders: {
-      ...plan.pinnedReminders,
-      [day]: [...list, reminderId],
-    },
-  };
-  await savePlan(next);
+    pinnedReminders:
+      Object.keys(nextPinned).length > 0 ? nextPinned : undefined,
+  });
+
+  const raw = await readStorage(STORAGE_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { plans?: Record<string, WeekPlan> };
+      if (parsed?.plans) {
+        let changed = false;
+        const plans: Record<string, WeekPlan> = {};
+        for (const [week, other] of Object.entries(parsed.plans)) {
+          if (week === weekOf) {
+            plans[week] = other;
+            continue;
+          }
+          const pinned = other.pinnedReminders;
+          if (!pinned) {
+            plans[week] = other;
+            continue;
+          }
+          const cleaned: NonNullable<WeekPlan["pinnedReminders"]> = {};
+          for (const d of DAYS) {
+            const list = (pinned[d.key] ?? []).filter((id) => id !== reminderId);
+            if (list.length > 0) cleaned[d.key] = list;
+            if (list.length !== (pinned[d.key] ?? []).length) changed = true;
+          }
+          plans[week] = {
+            ...other,
+            pinnedReminders:
+              Object.keys(cleaned).length > 0 ? cleaned : undefined,
+          };
+          cachePlan(plans[week]!);
+        }
+        if (changed) {
+          await writeStorage(STORAGE_KEY, JSON.stringify({ plans }));
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   window.dispatchEvent(new Event(DATA_SYNC_EVENT));
   notify();
-  return true;
+  return !alreadyOnToday;
 }
 
 export async function unpinReminderFromDay(

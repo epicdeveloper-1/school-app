@@ -64,6 +64,7 @@ import {
 } from "@/lib/study-planner/schedule-edit";
 import {
   createId,
+  SETTINGS_FALLBACKS,
   withSubResourceHoursRollup,
   type DayAvailability,
   type GenerateProgress,
@@ -934,6 +935,10 @@ export function StudyPlannerPanel() {
   >({});
   /** One expanded session editor at a time while scheduleEditing. */
   const [editingSessionId, setEditingSessionId] = useState<string | null>(
+    null,
+  );
+  /** Day whose "add resource" subject picker is open (multi-subject plans). */
+  const [addingScheduleDate, setAddingScheduleDate] = useState<string | null>(
     null,
   );
   const [splitEditorResourceId, setSplitEditorResourceId] = useState<
@@ -2145,6 +2150,76 @@ export function StudyPlannerPanel() {
     setScheduleDayOpenOverrides((prev) => ({ ...prev, [iso]: true }));
   }
 
+  /** Create a blank subject resource and schedule it on `date`. */
+  function addResourceToScheduleDay(date: string, subjectId: string) {
+    const current = planRef.current;
+    const schedule = current?.generatedSchedule;
+    if (!current || !schedule) return;
+    const subject = current.subjects.find((s) => s.id === subjectId);
+    if (!subject) return;
+
+    const minutes = Math.max(
+      15,
+      Math.round(
+        current.settings.sessionMinutes ?? SETTINGS_FALLBACKS.sessionMinutes,
+      ),
+    );
+    const resource: Resource = {
+      id: createId("res"),
+      title: "",
+      hours: minutes / 60,
+    };
+    const session: ScheduleSession = {
+      id: createId("sess"),
+      subjectId: subject.id,
+      resourceId: resource.id,
+      subjectName: subject.name,
+      title: "",
+      minutes,
+    };
+
+    let days = schedule.days.map((day) =>
+      day.date === date
+        ? { ...day, sessions: [...day.sessions, session] }
+        : day,
+    );
+    if (!days.some((day) => day.date === date)) {
+      days = [...days, { date, sessions: [session] }].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      );
+    }
+
+    persist({
+      ...current,
+      subjects: current.subjects.map((s) =>
+        s.id === subjectId
+          ? { ...s, resources: [...s.resources, resource] }
+          : s,
+      ),
+      generatedSchedule: { ...schedule, days },
+    });
+
+    setAddingScheduleDate(null);
+    setScheduleMoving(false);
+    clearScheduleDrag();
+    setScheduleEditing(true);
+    setEditingSessionId(session.id);
+    setScheduleDayOpenOverrides((prev) => ({ ...prev, [date]: true }));
+  }
+
+  function beginAddResourceToScheduleDay(date: string) {
+    const subjects = planRef.current?.subjects ?? [];
+    if (subjects.length === 0) {
+      setStatus("Add a subject first, then you can schedule resources.");
+      return;
+    }
+    if (subjects.length === 1) {
+      addResourceToScheduleDay(date, subjects[0].id);
+      return;
+    }
+    setAddingScheduleDate((prev) => (prev === date ? null : date));
+  }
+
   function moveScheduleSession(fromId: string, toId: string, edge: DropEdge) {
     const current = planRef.current;
     const schedule = current?.generatedSchedule;
@@ -3068,12 +3143,89 @@ export function StudyPlannerPanel() {
     });
   }
 
+  function dayAddResourceControl(date: string, empty = false) {
+    const subjects = plan?.subjects ?? [];
+    const picking = addingScheduleDate === date && subjects.length > 1;
+
+    if (subjects.length === 0) {
+      return (
+        <p className="py-2 text-sm text-muted-foreground">
+          {empty
+            ? "Nothing scheduled. Add a subject first to create resources."
+            : "Add a subject first to create resources."}
+        </p>
+      );
+    }
+
+    if (picking) {
+      return (
+        <div className="py-2">
+          <p className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Subject
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {subjects.map((subject) => {
+              const color = subjectColorById.get(subject.id);
+              return (
+                <button
+                  key={subject.id}
+                  type="button"
+                  className={btnClass}
+                  style={
+                    color
+                      ? {
+                          color,
+                          borderColor: `${color}55`,
+                          backgroundColor: `${color}14`,
+                        }
+                      : undefined
+                  }
+                  onClick={() => addResourceToScheduleDay(date, subject.id)}
+                >
+                  {subject.name.trim() || "Untitled"}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className={btnGhostClass}
+              onClick={() => setAddingScheduleDate(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className={empty ? "py-2" : "pt-1 pb-0.5"}>
+        <button
+          type="button"
+          className={`${btnGhostClass} gap-1.5 !px-2`}
+          aria-label={`Add resource on ${formatShort(date)}`}
+          title="Add a resource to this day"
+          onClick={() => beginAddResourceToScheduleDay(date)}
+        >
+          <Plus className="size-3.5" aria-hidden />
+          {empty ? "Add resource" : null}
+          <span className="sr-only">{empty ? "" : "Add resource"}</span>
+        </button>
+      </div>
+    );
+  }
+
   function emptyDayDropRow(date: string) {
     if (!scheduleMoving) {
+      if (!scheduleEditing) {
+        return (
+          <li className="list-none py-2 text-sm text-muted-foreground">
+            Nothing scheduled.
+          </li>
+        );
+      }
       return (
-        <li className="list-none py-2 text-sm text-muted-foreground">
-          Nothing scheduled.
-        </li>
+        <li className="list-none">{dayAddResourceControl(date, true)}</li>
       );
     }
     return (
@@ -4233,6 +4385,7 @@ export function StudyPlannerPanel() {
                               clearScheduleDrag();
                             } else {
                               setEditingSessionId(null);
+                              setAddingScheduleDate(null);
                               closeSplitEditor();
                             }
                             return next;
@@ -4262,6 +4415,7 @@ export function StudyPlannerPanel() {
                               setWeekDayDetailDate(null);
                               setScheduleEditing(false);
                               setEditingSessionId(null);
+                              setAddingScheduleDate(null);
                               closeSplitEditor();
                             }
                             return next;
@@ -4417,6 +4571,11 @@ export function StudyPlannerPanel() {
                           ) : (
                             <ul className="m-0 mt-2 list-none p-0">
                               {daySessionRows(day.date, day.sessions)}
+                              {scheduleEditing && !scheduleMoving ? (
+                                <li className="list-none border-t border-border/50">
+                                  {dayAddResourceControl(day.date)}
+                                </li>
+                              ) : null}
                             </ul>
                           )
                         ) : null}
@@ -4632,9 +4791,15 @@ export function StudyPlannerPanel() {
                         </button>
                       </div>
                       {weekDayDetailSessions.length === 0 ? (
-                        <p className="py-6 text-center text-sm text-muted-foreground">
-                          Nothing scheduled this day.
-                        </p>
+                        scheduleEditing ? (
+                          <div className="py-4">
+                            {dayAddResourceControl(weekDayDetailDate, true)}
+                          </div>
+                        ) : (
+                          <p className="py-6 text-center text-sm text-muted-foreground">
+                            Nothing scheduled this day.
+                          </p>
+                        )
                       ) : (
                         <ul className="m-0 list-none p-0">
                           {weekDayDetailSessions.map((session, idx) =>
@@ -4643,6 +4808,11 @@ export function StudyPlannerPanel() {
                               session.id || `${session.resourceId}-${idx}`,
                             ),
                           )}
+                          {scheduleEditing ? (
+                            <li className="list-none border-t border-border/50">
+                              {dayAddResourceControl(weekDayDetailDate)}
+                            </li>
+                          ) : null}
                         </ul>
                       )}
                     </div>

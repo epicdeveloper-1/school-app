@@ -2318,7 +2318,10 @@ export function WeeklyStrategyBoard() {
 
   const sortedDayRows = (dayKey: DayKey): DayBoardRow[] => {
     const weekCs = csWeekNumberForBoardWeek(weekOf);
-    const native = defaultDayRowsForWeek(weekOf, plan, dayKey);
+    // Boxes carried onto today leave their source day (same as Missed scan).
+    const native = defaultDayRowsForWeek(weekOf, plan, dayKey).filter(
+      (row) => !isRowCarriedAwayFromDay(weekOf, dayKey, row),
+    );
     const seen = new Set(native.map(boardRowId));
     const extra = resolveCarriedRows(dayKey).filter((row) => {
       const id = boardRowId(row);
