@@ -387,7 +387,10 @@ type SessionEditCommit = {
   url: string;
   priority: string;
   dividable: boolean;
+  minutes: number;
   subTitles: Record<string, string>;
+  /** Draft sub-resource hours (undefined = clear). */
+  subHours: Record<string, number | undefined>;
 };
 
 /** Expanded schedule session editor — drafts stay local until Enter saves. */
@@ -408,7 +411,6 @@ function ScheduleSessionEditCard({
   onSplitAddDateChange,
   onCommit,
   onCancel,
-  onSetDuration,
   onSetSplitTotal,
   onSetSplitPartMinutes,
   onRemoveSplitPart,
@@ -418,7 +420,6 @@ function ScheduleSessionEditCard({
   onOpenSplitEditor,
   onUndoPriority,
   onAddSubResource,
-  onUpdateSubHours,
   onRemoveSubResource,
 }: {
   session: ScheduleSession;
@@ -437,7 +438,6 @@ function ScheduleSessionEditCard({
   onSplitAddDateChange: (value: string) => void;
   onCommit: (draft: SessionEditCommit) => void;
   onCancel: () => void;
-  onSetDuration: (minutes: number) => void;
   onSetSplitTotal: (minutes: number) => void;
   onSetSplitPartMinutes: (sessionId: string, minutes: number) => void;
   onRemoveSplitPart: (sessionId: string) => void;
@@ -447,7 +447,6 @@ function ScheduleSessionEditCard({
   onOpenSplitEditor: () => void;
   onUndoPriority: () => boolean;
   onAddSubResource: () => void;
-  onUpdateSubHours: (subId: string, hours: number | undefined) => void;
   onRemoveSubResource: (subId: string) => void;
 }) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -462,11 +461,41 @@ function ScheduleSessionEditCard({
     resource?.priority != null ? String(resource.priority) : "",
   );
   const [dividable, setDividable] = useState(Boolean(resource?.dividable));
+  // Hours stay local until Enter — writing through on blur raced the title
+  // commit and a notify reload could wipe the typed title.
+  const [minutes, setMinutes] = useState(session.minutes);
   const [subTitles, setSubTitles] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       (resource?.subResources ?? []).map((sub) => [sub.id, sub.title]),
     ),
   );
+  const [subHours, setSubHours] = useState<Record<string, number | undefined>>(
+    () =>
+      Object.fromEntries(
+        (resource?.subResources ?? []).map((sub) => [sub.id, sub.hours]),
+      ),
+  );
+
+  // Ref mirrors draft so blur→Enter can read duration flushed in the same tick
+  // (setState alone would leave saveAndClose with a stale minutes closure).
+  const draftRef = useRef<SessionEditCommit>({
+    title,
+    url,
+    priority,
+    dividable,
+    minutes,
+    subTitles,
+    subHours,
+  });
+  draftRef.current = {
+    title,
+    url,
+    priority,
+    dividable,
+    minutes,
+    subTitles,
+    subHours,
+  };
 
   const subIdsKey = (resource?.subResources ?? []).map((sub) => sub.id).join(",");
 
@@ -480,6 +509,10 @@ function ScheduleSessionEditCard({
   }, [parentTitle]);
 
   useEffect(() => {
+    setMinutes(session.minutes);
+  }, [session.minutes]);
+
+  useEffect(() => {
     const subs = resource?.subResources ?? [];
     setSubTitles((prev) => {
       const next: Record<string, string> = {};
@@ -488,16 +521,22 @@ function ScheduleSessionEditCard({
       }
       return next;
     });
-    // subIdsKey tracks membership; titles for new ids come from resource.
+    setSubHours((prev) => {
+      const next: Record<string, number | undefined> = {};
+      for (const sub of subs) {
+        next[sub.id] =
+          Object.prototype.hasOwnProperty.call(prev, sub.id)
+            ? prev[sub.id]
+            : sub.hours;
+      }
+      return next;
+    });
+    // subIdsKey tracks membership; titles/hours for new ids come from resource.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional
   }, [subIdsKey]);
 
-  function draftSnapshot(): SessionEditCommit {
-    return { title, url, priority, dividable, subTitles };
-  }
-
   function saveAndClose() {
-    onCommit(draftSnapshot());
+    onCommit({ ...draftRef.current });
   }
 
   return (
@@ -513,7 +552,8 @@ function ScheduleSessionEditCard({
         if (event.key === "Enter") {
           event.preventDefault();
           event.stopPropagation();
-          // Blur first so duration fields commit their local draft.
+          // Blur first so duration fields flush their input draft into React
+          // state; all fields then persist together in onCommit.
           input.blur();
           saveAndClose();
         } else {
@@ -582,8 +622,14 @@ function ScheduleSessionEditCard({
             {splitCount > 1 ? "This day" : "Hours"}
           </label>
           <SessionMinutesField
-            value={session.minutes}
-            onChange={onSetDuration}
+            value={minutes}
+            onChange={(nextMinutes) => {
+              draftRef.current = {
+                ...draftRef.current,
+                minutes: nextMinutes,
+              };
+              setMinutes(nextMinutes);
+            }}
             aria-label={`Duration for ${session.title || "session"}`}
             className="w-full"
           />
@@ -689,10 +735,20 @@ function ScheduleSessionEditCard({
               <div>
                 <label className={labelClass}>Time</label>
                 <HoursDurationField
-                  value={sub.hours}
+                  value={subHours[sub.id]}
                   placeholder="—"
                   aria-label={`Time for ${sub.title || "sub-resource"}`}
-                  onChange={(hours) => onUpdateSubHours(sub.id, hours)}
+                  onChange={(hours) => {
+                    const nextSubHours = {
+                      ...draftRef.current.subHours,
+                      [sub.id]: hours,
+                    };
+                    draftRef.current = {
+                      ...draftRef.current,
+                      subHours: nextSubHours,
+                    };
+                    setSubHours(nextSubHours);
+                  }}
                 />
               </div>
               <button
@@ -1000,14 +1056,14 @@ export function StudyPlannerPanel() {
       if (savingRef.current || needsResaveRef.current) return;
       const current = planRef.current;
       if (!current) return;
-      const seenUpdatedAt = current.updatedAt;
       void studyPlannerApi.getPlan(current.id).then((loaded) => {
         if (!loaded || planRef.current?.id !== loaded.id) return;
         if (savingRef.current || needsResaveRef.current) return;
         const local = planRef.current;
         if (!local) return;
-        // Local edits landed while getPlan was in flight — keep them.
-        if (local.updatedAt !== seenUpdatedAt) return;
+        // Never replace newer local optimistic state with an older snapshot
+        // (e.g. duration-only persist notify arriving after a fuller commit).
+        if (loaded.updatedAt <= local.updatedAt) return;
         if (JSON.stringify(local) === JSON.stringify(loaded)) return;
         setPlanState(loaded);
       });
@@ -1844,24 +1900,6 @@ export function StudyPlannerPanel() {
     persist(next);
   }
 
-  function setSessionDuration(sessionId: string, minutes: number) {
-    const current = planRef.current;
-    const schedule = current?.generatedSchedule;
-    if (!current || !schedule) return;
-    let resourceId: string | undefined;
-    for (const day of schedule.days) {
-      const found = day.sessions.find((session) => session.id === sessionId);
-      if (found) {
-        resourceId = found.resourceId;
-        break;
-      }
-    }
-    persistScheduleEdit(
-      updateSessionMinutes(schedule, sessionId, minutes),
-      resourceId,
-    );
-  }
-
   function findResource(
     resourceId: string,
   ): { subjectId: string; resource: Resource } | null {
@@ -2491,12 +2529,20 @@ export function StudyPlannerPanel() {
 
     if (linked && resource?.subResources?.length) {
       const titleById = new Map<string, { prev: string; next: string }>();
+      let hoursChanged = false;
       for (const sub of resource.subResources) {
         const nextTitle = draft.subTitles[sub.id];
-        if (nextTitle === undefined || nextTitle === sub.title) continue;
-        titleById.set(sub.id, { prev: sub.title, next: nextTitle });
+        if (nextTitle !== undefined && nextTitle !== sub.title) {
+          titleById.set(sub.id, { prev: sub.title, next: nextTitle });
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(draft.subHours, sub.id) &&
+          draft.subHours[sub.id] !== sub.hours
+        ) {
+          hoursChanged = true;
+        }
       }
-      if (titleById.size > 0) {
+      if (titleById.size > 0 || hoursChanged) {
         next = {
           ...next,
           subjects: next.subjects.map((subject) =>
@@ -2509,17 +2555,31 @@ export function StudyPlannerPanel() {
                     return withSubResourceHoursRollup({
                       ...r,
                       subResources: (r.subResources ?? []).map((sub) => {
-                        const change = titleById.get(sub.id);
-                        return change
-                          ? { ...sub, title: change.next }
-                          : sub;
+                        const titleChange = titleById.get(sub.id);
+                        const nextSub = titleChange
+                          ? { ...sub, title: titleChange.next }
+                          : { ...sub };
+                        if (
+                          Object.prototype.hasOwnProperty.call(
+                            draft.subHours,
+                            sub.id,
+                          )
+                        ) {
+                          const hours = draft.subHours[sub.id];
+                          if (hours == null || !(hours > 0)) {
+                            delete nextSub.hours;
+                          } else {
+                            nextSub.hours = hours;
+                          }
+                        }
+                        return nextSub;
                       }),
                     });
                   }),
                 },
           ),
         };
-        if (schedule) {
+        if (schedule && titleById.size > 0) {
           let days = schedule.days;
           for (const [subId, { prev, next: nextTitle }] of titleById) {
             if (nextTitle === prev) continue;
@@ -2550,6 +2610,22 @@ export function StudyPlannerPanel() {
         }
         touched = true;
       }
+    }
+
+    const nextMinutes = Math.max(0, Math.round(draft.minutes));
+    if (schedule && nextMinutes !== session.minutes && nextMinutes > 0) {
+      schedule = updateSessionMinutes(schedule, session.id, nextMinutes);
+      next = { ...next, generatedSchedule: schedule };
+      // Keep resource hours in sync when this isn't a sub-resource rollup.
+      if (!resource?.subResources?.length) {
+        const parts = collectResourceSplit(schedule.days, session.resourceId);
+        next = syncResourceHours(
+          next,
+          session.resourceId,
+          resourceSplitTotal(parts),
+        );
+      }
+      touched = true;
     }
 
     if (touched) persist(next);
@@ -2724,9 +2800,6 @@ export function StudyPlannerPanel() {
                 setEditingSessionId(null);
                 closeSplitEditor();
               }}
-              onSetDuration={(minutes) =>
-                setSessionDuration(session.id, minutes)
-              }
               onSetSplitTotal={(minutes) =>
                 setSplitTotalMinutes(session.resourceId, minutes)
               }
@@ -2761,15 +2834,6 @@ export function StudyPlannerPanel() {
               onAddSubResource={() => {
                 if (!linked) return;
                 addSubResource(linked.subjectId, session.resourceId);
-              }}
-              onUpdateSubHours={(subId, hours) => {
-                if (!linked) return;
-                updateSubResource(
-                  linked.subjectId,
-                  session.resourceId,
-                  subId,
-                  { hours },
-                );
               }}
               onRemoveSubResource={(subId) => {
                 if (!linked) return;
