@@ -8,6 +8,10 @@ import { toIcs, toMarkdown } from "@/lib/study-planner/exportAdapters";
 import { generateSchedule } from "@/lib/study-planner/scheduler";
 import { normalizeSubBoxList } from "@/lib/sub-boxes";
 import {
+  reorderSessionsByIds,
+  sessionOrderMatches,
+} from "@/lib/study-planner/study-board-order";
+import {
   DEFAULT_SETTINGS,
   createId,
   type GenerateProgress,
@@ -60,6 +64,15 @@ export type StudyPlannerApi = {
     planId: string,
     resourceId: string,
     next: ResourceSubBox[],
+  ) => Promise<boolean>;
+  /**
+   * Reorder sessions on a schedule day so board / planner list order stay
+   * linked. No-op when the day already matches.
+   */
+  reorderDaySessions: (
+    planId: string,
+    date: string,
+    orderedSessionIds: readonly string[],
   ) => Promise<boolean>;
 };
 
@@ -207,6 +220,55 @@ function patchSessionDone(
       generatedSchedule: { ...schedule, days },
     },
   };
+}
+
+function patchDaySessionOrder(
+  plan: Plan,
+  date: string,
+  orderedSessionIds: readonly string[],
+): Plan | null {
+  const schedule = plan.generatedSchedule;
+  if (!schedule || !date || orderedSessionIds.length === 0) return null;
+  const day = schedule.days.find((d) => d.date === date);
+  if (!day) return null;
+  if (sessionOrderMatches(day.sessions, orderedSessionIds)) return null;
+  const sessions = reorderSessionsByIds(day.sessions, orderedSessionIds);
+  return {
+    ...plan,
+    generatedSchedule: {
+      ...schedule,
+      days: schedule.days.map((d) =>
+        d.date === date ? { ...d, sessions } : d,
+      ),
+    },
+  };
+}
+
+/**
+ * Sync in-memory reorder for the board (avoids a frame where dayBoxOrder
+ * and schedule disagree). Persists and notifies subscribers.
+ */
+export function reorderDaySessionsSync(
+  planId: string,
+  date: string,
+  orderedSessionIds: readonly string[],
+): boolean {
+  if (!planId || !date || !memoryStore?.plans[planId]) return false;
+  const existing = memoryStore.plans[planId];
+  const patched = patchDaySessionOrder(
+    normalizePlan(existing),
+    date,
+    orderedSessionIds,
+  );
+  if (!patched) return false;
+  const next: Plan = {
+    ...patched,
+    updatedAt: new Date().toISOString(),
+  };
+  memoryStore.plans[planId] = next;
+  notifyStudyPlanner();
+  void writeStorage(STORAGE_KEY, JSON.stringify(memoryStore));
+  return true;
 }
 
 function patchSessionsDone(
@@ -405,6 +467,26 @@ export const studyPlannerApi: StudyPlannerApi = {
       updatedAt: new Date().toISOString(),
     };
     store.plans[planId] = updated;
+    await saveStore(store);
+    return true;
+  },
+
+  async reorderDaySessions(planId, date, orderedSessionIds) {
+    if (!planId || !date || orderedSessionIds.length === 0) return false;
+    const store = await loadStore();
+    const existing = store.plans[planId];
+    if (!existing) return false;
+    const patched = patchDaySessionOrder(
+      normalizePlan(existing),
+      date,
+      orderedSessionIds,
+    );
+    if (!patched) return false;
+    const next: Plan = {
+      ...patched,
+      updatedAt: new Date().toISOString(),
+    };
+    store.plans[planId] = next;
     await saveStore(store);
     return true;
   },

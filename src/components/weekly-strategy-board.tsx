@@ -168,9 +168,14 @@ import {
 import {
   peekResourceSubboxes,
   peekStudyPlans,
+  reorderDaySessionsSync,
   studyPlannerApi,
   subscribeStudyPlanner,
 } from "@/lib/study-planner/client-api";
+import {
+  mergeOrderedIdsIntoSlots,
+  sessionIdsFromStudyBoxes,
+} from "@/lib/study-planner/study-board-order";
 import { matchSessionToSubResource } from "@/lib/study-planner/schedule-edit";
 import {
   findPlanResource,
@@ -712,6 +717,27 @@ function applyDayBoxOrder(
     used.add(id);
   }
   return result;
+}
+
+/**
+ * Study Planner schedule order wins among study boxes. Non-study rows (and
+ * study slots among them) stay put; only which study box fills each slot
+ * follows the schedule / overlay order.
+ */
+function applyStudyScheduleOrder(
+  rows: DayBoardRow[],
+  studyOrderedIds: readonly string[],
+): DayBoardRow[] {
+  if (!studyOrderedIds.length) return rows;
+  const ids = rows.map(boardRowId);
+  const nextIds = mergeOrderedIdsIntoSlots(ids, studyOrderedIds);
+  if (nextIds.length === ids.length && nextIds.every((id, i) => id === ids[i])) {
+    return rows;
+  }
+  const byId = new Map(rows.map((row) => [boardRowId(row), row]));
+  return nextIds
+    .map((id) => byId.get(id))
+    .filter((row): row is DayBoardRow => Boolean(row));
 }
 
 function normalizeDayBoxOrder(
@@ -1282,6 +1308,8 @@ export function WeeklyStrategyBoard() {
       next = reorderIds(allIds, fromId, toId, edge);
     }
     if (!next) return;
+    // Mirror study relative order into the planner schedule so list ↔ board match.
+    syncStudyScheduleOrderFromBoard(day, next, allRows);
     updatePlan((prev) => ({
       ...prev,
       dayBoxOrder: {
@@ -1290,6 +1318,33 @@ export function WeeklyStrategyBoard() {
       },
     }));
     syncActiveSprintAfterReorder(day, next, allRows);
+  }
+
+  /** Write board study-box order back into each plan's sessions for this day. */
+  function syncStudyScheduleOrderFromBoard(
+    day: DayKey,
+    orderedIds: readonly string[],
+    rows: DayBoardRow[],
+  ) {
+    const rowsById = new Map(rows.map((row) => [boardRowId(row), row]));
+    const byPlan = new Map<string, StudyBoardBox[]>();
+    for (const id of orderedIds) {
+      const row = rowsById.get(id);
+      if (!row || row.kind !== "study") continue;
+      // Carried copies stay on their source day schedule.
+      if (row.carry) continue;
+      const list = byPlan.get(row.item.planId) ?? [];
+      list.push(row.item);
+      byPlan.set(row.item.planId, list);
+    }
+    if (byPlan.size === 0) return;
+    const fallbackDate = boardBoxDate(weekOf, day);
+    for (const [planId, boxes] of byPlan) {
+      const sessionIds = sessionIdsFromStudyBoxes(boxes);
+      if (sessionIds.length === 0) continue;
+      const date = boxes[0]?.date ?? fallbackDate;
+      reorderDaySessionsSync(planId, date, sessionIds);
+    }
   }
 
   function sprintCandidatesFromRows(rows: DayBoardRow[]): SprintCandidate[] {
@@ -2173,7 +2228,11 @@ export function WeeklyStrategyBoard() {
 
   const studyBoxesForWeek = (targetWeekOf: string, dayKey: DayKey) => {
     void studyTick;
-    return overlayStudySessionsForWeek(studyPlans, targetWeekOf)[dayKey] ?? [];
+    // Prefer the in-memory store so board reorders that sync the schedule
+    // show up before React state catches up.
+    const peeked = peekStudyPlans();
+    const plans = peeked.length > 0 ? peeked : studyPlans;
+    return overlayStudySessionsForWeek(plans, targetWeekOf)[dayKey] ?? [];
   };
 
   const csOverlayForWeek = (targetWeekOf: string, dayKey: DayKey) => {
@@ -2285,9 +2344,15 @@ export function WeeklyStrategyBoard() {
     weekPlan: WeekPlan,
     dayKey: DayKey,
   ): DayBoardRow[] => {
-    const rows = applyDayBoxOrder(
-      defaultDayRowsForWeek(targetWeekOf, weekPlan, dayKey),
-      weekPlan.dayBoxOrder?.[dayKey],
+    const studyOrder = studyBoxesForWeek(targetWeekOf, dayKey).map(
+      (box) => box.id,
+    );
+    const rows = applyStudyScheduleOrder(
+      applyDayBoxOrder(
+        defaultDayRowsForWeek(targetWeekOf, weekPlan, dayKey),
+        weekPlan.dayBoxOrder?.[dayKey],
+      ),
+      studyOrder,
     );
     return rows.filter(
       (row) => !isRowCarriedAwayFromDay(targetWeekOf, dayKey, row),
@@ -2337,7 +2402,11 @@ export function WeeklyStrategyBoard() {
         sinkDone,
       }),
     );
-    return applyDayBoxOrder(defaults, plan.dayBoxOrder?.[dayKey]);
+    const studyOrder = studyBoxesForWeek(weekOf, dayKey).map((box) => box.id);
+    return applyStudyScheduleOrder(
+      applyDayBoxOrder(defaults, plan.dayBoxOrder?.[dayKey]),
+      studyOrder,
+    );
   };
 
   syncActiveSprintRowsRef.current = (day) => {
